@@ -10,11 +10,22 @@ export class ReceiptsController {
 
   @MessagePattern({ cmd: 'create_receipt' })
   create(@Payload() d: any) {
+    console.log('create_receipt payload', JSON.stringify(d?.dto));
     return this.service.createReceipt(d.user.companyId, d.user.userId, d.dto);
   }
 
   @MessagePattern({ cmd: 'list_receipts' })
   list(@Payload() d: any) {
     return this.service.list(d.user.companyId);
+  }
+
+  @MessagePattern({ cmd: 'create_return' })
+  createReturn(@Payload() d: any) {
+    return this.service.createReturn(d.user.companyId, d.user.userId, d.dto);
+  }
+
+  @MessagePattern({ cmd: 'get_receipt' })
+  getReceipt(@Payload() d: any) {
+    return this.service.findOne(d.user.companyId, d.id);
   }
 }

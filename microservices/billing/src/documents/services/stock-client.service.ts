@@ -7,7 +7,7 @@ import { SriDocument } from '../../sri-documents/entities/sri-document.entity';
 export const INVENTORY_CORE_CLIENT = 'INVENTORY_CORE_CLIENT';
 const SYSTEM_USER = '00000000-0000-0000-0000-000000000000';
 
-export type StockRefType = 'FACTURA' | 'RECIBO' | 'NOTA_CREDITO';
+export type StockRefType = 'FACTURA' | 'RECIBO' | 'NOTA_CREDITO' | 'RETORNO';
 export type StockLine = { lineRef: string; lotId: string; quantity: number; unitIds?: string[] };
 type LineLike = { lotId?: string | null; unitId?: string | null; quantity: string | number };
 
