@@ -22,4 +22,5 @@ export class ReceiptLine {
   @Column({ type: 'decimal', precision: 14, scale: 2, default: 0 }) discount!: string;
   @Column({ name: 'line_total', type: 'decimal', precision: 14, scale: 2 }) lineTotal!: string;
   @Column({ name: 'vat_amount', type: 'decimal', precision: 14, scale: 2, default: 0 }) vatAmount!: string;
+  @Column({ name: 'source_line_id', type: 'uuid', nullable: true }) sourceLineId!: string | null;
 }
