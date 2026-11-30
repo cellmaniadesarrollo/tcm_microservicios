@@ -4,6 +4,7 @@ import { InternalAuthInterceptor } from '../../interceptors/internal-auth.interc
 import { CreditNotesService } from '../services/credit-notes.service';
 import { SriDocumentsService } from '../services/sri-documents.service';
 import { SriEmissionService } from '../services/sri-emission.service';
+import { PrintRequestService } from '../../documents/services/print-request.service';
 
 @Controller()
 @UseInterceptors(InternalAuthInterceptor)
@@ -12,6 +13,7 @@ export class SriDocumentsController {
     private readonly service: SriDocumentsService,
     private readonly creditNotes: CreditNotesService,
     private readonly emission: SriEmissionService,
+    private readonly printRequests: PrintRequestService,
   ) {}
 
   @MessagePattern({ cmd: 'create_invoice' })
@@ -52,5 +54,10 @@ export class SriDocumentsController {
   @MessagePattern({ cmd: 'retry_document' })
   retryDocument(@Payload() d: any) {
     return this.emission.retry(d.user.companyId, d.documentId);
+  }
+
+  @MessagePattern({ cmd: 'print_document' })
+  printDocument(@Payload() d: any) {
+    return this.printRequests.request(d.user.companyId, d.documentId, 'INVOICE');
   }
 }

@@ -33,4 +33,5 @@ export class CreateInvoiceDto {
   lines!: InvoiceLineDto[];
   payments!: InvoicePaymentDto[];
   tip?: number;
+  autoPrint?: boolean;     // imprimir al autorizarse
 }

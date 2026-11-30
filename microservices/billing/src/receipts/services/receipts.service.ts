@@ -10,6 +10,9 @@ import { BroadcastService } from '../../broadcast/service/broadcast.service';
 import { ReceiptLine } from '../entities/receipt-line.entity';
 import { NotFoundException } from '@nestjs/common';
 import { CreateReturnDto } from '../dto/create-return.dto';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
+
+const TOPIC_RECEIPT_CREATED = 'ms.billing.receipt.created';
 
 const toCents = (n: number) => Math.round(n * 100 + Number.EPSILON);
 const money = (cents: number) => (cents / 100).toFixed(2);
@@ -22,6 +25,7 @@ export class ReceiptsService {
     private readonly discounts: DiscountsService,
     private readonly stock: StockClientService,
     private readonly broadcast: BroadcastService,
+    private readonly kafka: KafkaProducerService,
   ) {}
 
   /** Avisa a la lista en vivo. emit() nunca lanza. */
@@ -40,6 +44,48 @@ export class ReceiptsService {
         statusCode: r.statusCode,
       });
     } catch { /* nunca debe romper la venta */ }
+  }
+
+  /** Pide imprimir un recibo recién creado. Nunca lanza. */
+  private async publishPrint(r: Receipt) {
+    if (!r.autoPrint || r.kind !== 'RECIBO') return;
+    try {
+      await this.kafka.emit(
+        TOPIC_RECEIPT_CREATED,
+        'billing.receipt.created',
+        {
+          id: r.id,
+          documentId: r.id,
+          companyId: r.companyId,
+          branchId: r.branchId,
+          kind: r.kind,
+          number: formatReceiptNumber({ kind: r.kind, series: r.series, sequence: r.sequence }),
+          series: r.series,
+          issueDate: r.issueDate,
+          createdAt: r.createdAt,
+          buyerIdNumber: r.buyerIdNumber,
+          buyerName: r.buyerName,
+          paymentMethod: r.paymentMethod,
+          subtotal: r.subtotal,
+          totalDiscount: r.totalDiscount,
+          total: r.total,
+          autoPrint: true,
+          lines: (r.lines ?? []).map((l) => ({
+            position: l.position,
+            mainCode: l.mainCode,
+            description: l.description,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            discount: l.discount,
+            lineTotal: l.lineTotal,
+          })),
+        },
+        r.id,
+        `receipt-created-${r.id}`,
+      );
+    } catch (e: any) {
+      console.warn(`publishPrint falló: ${e?.message}`);
+    }
   }
 
   private present(r: Receipt, replayed: boolean) {
@@ -114,7 +160,9 @@ export class ReceiptsService {
           });
         }
 
-        if (toCents(dto.total) !== subtotal)
+        // Se tolera 1 centavo por línea: el front y el servidor pueden redondear distinto
+        // cuando el precio tiene más de 2 decimales (ej. 10.005).
+        if (Math.abs(toCents(dto.total) - subtotal) > dto.lines.length)
           throw new BadRequestException('El total no coincide con el detalle del recibo.');
 
         const sequence = await this.sequences.next(
@@ -140,6 +188,7 @@ export class ReceiptsService {
           vatValue: '0.00',
           total: money(subtotal),
           clientRequestId: dto.clientRequestId,
+          autoPrint: dto.autoPrint ?? false,
           lines,
         })) as Receipt;
 
@@ -170,9 +219,10 @@ export class ReceiptsService {
           receipt.stockState = 'ISSUED';
         }
 
-          return { presented: this.present(receipt, false), receipt };
-        });
+        return { presented: this.present(receipt, false), receipt };
+      });
       await this.notify(result.receipt);
+      await this.publishPrint(result.receipt);
       return result.presented;
     } catch (e: any) {
       console.error('createReceipt falló:', e?.message, e?.stack);

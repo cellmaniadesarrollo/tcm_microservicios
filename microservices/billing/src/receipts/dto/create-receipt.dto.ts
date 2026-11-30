@@ -6,6 +6,7 @@ export interface CreateReceiptDto {
   buyerName?: string;
   paymentMethod: string;
   total: number;
+  autoPrint?: boolean; // imprimir al crear
   lines: {
     productId?: string;
     lotId?: string;

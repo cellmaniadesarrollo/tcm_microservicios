@@ -33,4 +33,9 @@ export class ReceiptsController {
   findOne(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
     return this.service.findOne(id, this.ctx(user));
   }
+
+  @Post(':id/print')
+  print(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+    return this.service.print(id, this.ctx(user));
+  }
 }

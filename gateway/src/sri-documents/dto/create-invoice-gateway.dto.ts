@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber,
   IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
@@ -60,4 +60,7 @@ export class CreateInvoiceGatewayDto {
   payments!: InvoicePaymentGatewayDto[];
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) tip?: number;
+
+  /** Imprimir automáticamente al autorizarse. */
+  @IsOptional() @IsBoolean() autoPrint?: boolean;
 }

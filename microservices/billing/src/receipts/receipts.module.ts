@@ -10,6 +10,7 @@ import { ReceiptsService } from './services/receipts.service';
 import { DiscountsModule } from '../discounts/discounts.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { BroadcastModule } from '../broadcast/broadcast.module';
+import { PrintRequestService } from '../documents/services/print-request.service';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { BroadcastModule } from '../broadcast/broadcast.module';
     BroadcastModule,
   ],
   controllers: [ReceiptsController],
-  providers: [ReceiptSequenceService, ReceiptsService],
+  providers: [ReceiptSequenceService, ReceiptsService, PrintRequestService],
   exports: [ReceiptsService],
 })
 export class ReceiptsModule {}
