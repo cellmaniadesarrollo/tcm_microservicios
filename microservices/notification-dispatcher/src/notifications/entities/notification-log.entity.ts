@@ -4,13 +4,15 @@ import {
 } from 'typeorm';
 
 export type NotificationChannel = 'WHATSAPP' | 'EMAIL';
-export type NotificationStatus = 'PENDING' | 'SENT' | 'FAILED';
+export type NotificationStatus = 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
 export type NotificationType =
     | 'ORDER_STATUS_CHANGE'
     | 'PICKUP_REMINDER'
     | 'REFERRAL_WELCOME'
     | 'BIRTHDAY'
-    | 'CUSTOMER_AUTHORIZATION';
+    | 'CUSTOMER_AUTHORIZATION'
+    | 'INVOICE_AUTHORIZED'
+    | 'CREDIT_NOTE_AUTHORIZED';
 
 @Entity('notification_logs')
 export class NotificationLog {

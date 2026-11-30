@@ -68,6 +68,30 @@ export class SriSubmissionService {
     }
   }
 
+  /** Arma el payload del evento a partir del documento. */
+  private toEvent(d: SriDocument, modified: SriDocument | null) {
+    return {
+      id: d.id,
+      documentId: d.id,
+      companyId: d.companyId,
+      kind: d.documentTypeCode === '01' ? 'FACTURA' : 'NOTA_CREDITO',
+      number: fmtNumber(d.series, d.sequence),
+      accessKey: d.accessKey,
+      authorizationNumber: d.authorizationNumber,
+      authorizedAt: d.authorizedAt,
+      issueDate: d.issueDate,
+      buyerIdNumber: d.buyerIdNumber,
+      buyerName: d.buyerName,
+      buyerEmail: d.buyerEmail,
+      total: d.total,
+      reason: d.reason,
+      modified: modified
+        ? { number: fmtNumber(modified.series, modified.sequence), issueDate: modified.issueDate }
+        : null,
+      xml: d.xmlAuthorized,
+    };
+  }
+
   /** Publica el evento de documento autorizado (factura/NC). Nunca lanza. */
   private async publishAuthorized(companyId: string, id: string) {
     try {
@@ -75,35 +99,21 @@ export class SriSubmissionService {
       const d = await repo.findOne({ where: { id, companyId } });
       if (!d || !['01', '04'].includes(d.documentTypeCode)) return;
 
-      let modified: { number: string; issueDate: string } | null = null;
+      let inv: SriDocument | null = null;
       if (d.documentTypeCode === '04' && d.modifiedDocumentId) {
-        const m = await repo.findOne({ where: { id: d.modifiedDocumentId, companyId } });
-        if (m) modified = { number: fmtNumber(m.series, m.sequence), issueDate: m.issueDate };
+        inv = await repo.findOne({ where: { id: d.modifiedDocumentId, companyId } });
       }
+
+      const event: any = this.toEvent(d, inv);
+      // La NC lleva su factura completa para que el dispatcher la envíe primero si falta.
+      if (inv && inv.statusCode === ST.AUTHORIZED) event.invoice = this.toEvent(inv, null);
 
       await this.kafka.emit(
         TOPIC_DOC_AUTHORIZED,
         'billing.document.authorized',
-        {
-          id: d.id, // el producer lo usa como key
-          documentId: d.id,
-          companyId: d.companyId,
-          kind: d.documentTypeCode === '01' ? 'FACTURA' : 'NOTA_CREDITO',
-          number: fmtNumber(d.series, d.sequence),
-          accessKey: d.accessKey,
-          authorizationNumber: d.authorizationNumber,
-          authorizedAt: d.authorizedAt,
-          issueDate: d.issueDate,
-          buyerIdNumber: d.buyerIdNumber,
-          buyerName: d.buyerName,
-          buyerEmail: d.buyerEmail,
-          total: d.total,
-          reason: d.reason,
-          modified,
-          xml: d.xmlAuthorized,
-        },
+        event,
         d.id,
-        `doc-authorized-${d.id}`, // eventId estable
+        `doc-authorized-${d.id}`,
       );
     } catch (e: any) {
       this.logger.warn(`publishAuthorized falló: ${e?.message}`);
@@ -190,6 +200,7 @@ export class SriSubmissionService {
         );
         await this.notify(companyId, doc.id);
         if (doc.documentTypeCode === '04') await this.stock.returnCreditNote(companyId, doc.id);
+        await this.publishAuthorized(companyId, doc.id); // NUEVO
         this.logger.log(`Documento ${doc.id} AUTORIZADO (${a.number})`);
         return { id: doc.id, statusCode: ST.AUTHORIZED, authorizationNumber: a.number };
       }
