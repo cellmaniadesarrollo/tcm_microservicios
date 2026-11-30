@@ -1,5 +1,5 @@
 import { Controller } from '@nestjs/common';
-import { LotsReplicaService } from './lots-replica.service';
+import { LotsReplicaService } from '../services/lots-replica.service';
 
 @Controller('lots-replica')
 export class LotsReplicaController {
