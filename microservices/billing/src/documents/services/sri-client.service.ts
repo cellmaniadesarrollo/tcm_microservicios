@@ -28,6 +28,20 @@ const tag = (src: string, name: string) =>
 
 const unCdata = (s?: string) => s?.replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1');
 
+/** Decodifica el XML si el SRI lo devolvió escapado (&lt;factura...). */
+const unescapeXml = (s?: string) => {
+  if (!s) return s;
+  const text = s.trim();
+  if (!text.startsWith('&lt;')) return text;
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#xD;/gi, '\r')
+    .replace(/&amp;/g, '&'); // siempre al final
+};
+
 function readMessages(src: string): SriMessage[] {
   const block = tag(src, 'mensajes');
   if (!block) return [];
@@ -81,7 +95,7 @@ export class SriClientService {
       state: tag(auth, 'estado') ?? null,
       number: tag(auth, 'numeroAutorizacion'),
       date: tag(auth, 'fechaAutorizacion'),
-      xml: unCdata(tag(auth, 'comprobante')),
+      xml: unescapeXml(unCdata(tag(auth, 'comprobante'))),
       messages: readMessages(auth),
     };
   }

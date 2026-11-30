@@ -6,6 +6,8 @@ import { CompaniesModule } from '../companies/companies.module';
 import { CustomersEventsModule } from '../customers-events/customers-events.module';
 import { OrdersRelayModule } from '../orders-relay/orders-relay.module';
 import { ReferralsEventsModule } from '../referrals/referrals-events.module';
+import { BillingEventsModule } from '../billing-events/billing-events.module';
+
 @Global()
 @Module({
     imports: [
@@ -13,7 +15,7 @@ import { ReferralsEventsModule } from '../referrals/referrals-events.module';
         CustomersEventsModule,
         OrdersRelayModule,
         ReferralsEventsModule,
-
+        BillingEventsModule,
     ],
     providers: [KafkaConsumerService, KafkaListenersOrchestrator],
     exports: [KafkaConsumerService],

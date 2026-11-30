@@ -5,7 +5,7 @@ import { CompaniesEventsListener } from '../companies/companies-events.listener'
 import { OrdersEventsListener } from '../orders-relay/orders-events.listener';
 import { CustomersEventsListener } from '../customers-events/listeners/customers-events.listener';
 import { ReferralsEventsListener } from '../referrals/referrals-events.listener';
-
+import { BillingEventsListener } from '../billing-events/billing-events.listener';
 
 @Injectable()
 export class KafkaListenersOrchestrator implements OnModuleInit {
@@ -16,6 +16,7 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
         private readonly ordersListener: OrdersEventsListener,
         private readonly customersListener: CustomersEventsListener,
         private readonly referralsListener: ReferralsEventsListener,
+        private readonly billingListener: BillingEventsListener,
     ) { }
 
     async onModuleInit() {
@@ -33,6 +34,9 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
 
         try { this.referralsListener.registerHandlers(); }
         catch (e) { console.error('❌ Referrals handler error:', e); }
+
+        try { this.billingListener.registerHandlers(); }
+        catch (e) { console.error('❌ Billing handler error:', e); }
 
         await this.kafkaConsumer.start();
     }

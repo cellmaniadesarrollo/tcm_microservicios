@@ -12,12 +12,14 @@ import { SriSubmissionService } from './services/sri-submission.service';
 import { INVENTORY_CORE_CLIENT, StockClientService } from './services/stock-client.service';
 import { StockReconcileCron } from './cron/stock-reconcile.cron';
 import { BroadcastModule } from '../broadcast/broadcast.module';
+import { KafkaModule } from '../kafka/kafka.module';
 
 @Module({
   imports: [
     AwsS3Module,
     SignaturesModule,
     BroadcastModule,
+    KafkaModule,
     ClientsModule.register([
       {
         name: INVENTORY_CORE_CLIENT,
