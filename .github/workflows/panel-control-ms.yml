@@ -36,6 +36,7 @@ on:
           - inventory-core
           - referrals
           - scraper
+          - billing
           # ── Infraestructura (solo logs/restart, nunca deploy) ──
           - kafka
           - rabbitmq
@@ -70,7 +71,7 @@ jobs:
           ACTION: ${{ inputs.action_type }}
           TARGET: ${{ inputs.target_service }}
         run: |
-          ALL_SERVICES="companies users clients subscriptions orders reports realtime notification-dispatcher notifications task-board gateway inventario inventory-core referrals scraper"
+          ALL_SERVICES="companies users clients subscriptions orders reports realtime notification-dispatcher notifications task-board gateway inventario inventory-core referrals scraper billing"
           INFRA_SERVICES="kafka rabbitmq init-kafka"
           SERVICES=""
 
@@ -110,6 +111,7 @@ jobs:
               ["inventory-core"]="microservices/inventory-core/"
               ["referrals"]="microservices/referrals/"
               ["scraper"]="microservices/scraper/"
+              ["billing"]="microservices/billing/"
             )
 
             for MS in "${!PATHS[@]}"; do
