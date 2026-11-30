@@ -7,6 +7,7 @@ import { SriEnvironment } from '../../sri-catalogs/entities/sri-environment.enti
 import { SRI_BUCKET, sriXmlKey } from '../helpers/xml-storage.helper';
 import { SriClientService, SriMessage } from './sri-client.service';
 import { StockClientService } from './stock-client.service';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
 
 const ST = {
   RECEIVED: 'RECIBIDO',
@@ -26,6 +27,10 @@ const errorFields = (msgs: SriMessage[]) => ({
     : null,
 });
 
+const TOPIC_DOC_AUTHORIZED = 'ms.billing.document.authorized';
+const fmtNumber = (series: string, sequence: string) =>
+  `${series.slice(0, 3)}-${series.slice(3, 6)}-${sequence}`;
+
 @Injectable()
 export class SriSubmissionService {
   private readonly logger = new Logger(SriSubmissionService.name);
@@ -36,6 +41,7 @@ export class SriSubmissionService {
     private readonly sri: SriClientService,
     private readonly stock: StockClientService,
     private readonly broadcast: BroadcastService,
+    private readonly kafka: KafkaProducerService,
   ) {}
 
   /** Relee el documento ya guardado y avisa a la lista en vivo. Nunca lanza. */
@@ -59,6 +65,48 @@ export class SriSubmissionService {
       });
     } catch (e: any) {
       this.logger.warn(`notify falló: ${e?.message}`);
+    }
+  }
+
+  /** Publica el evento de documento autorizado (factura/NC). Nunca lanza. */
+  private async publishAuthorized(companyId: string, id: string) {
+    try {
+      const repo = this.ds.getRepository(SriDocument);
+      const d = await repo.findOne({ where: { id, companyId } });
+      if (!d || !['01', '04'].includes(d.documentTypeCode)) return;
+
+      let modified: { number: string; issueDate: string } | null = null;
+      if (d.documentTypeCode === '04' && d.modifiedDocumentId) {
+        const m = await repo.findOne({ where: { id: d.modifiedDocumentId, companyId } });
+        if (m) modified = { number: fmtNumber(m.series, m.sequence), issueDate: m.issueDate };
+      }
+
+      await this.kafka.emit(
+        TOPIC_DOC_AUTHORIZED,
+        'billing.document.authorized',
+        {
+          id: d.id, // el producer lo usa como key
+          documentId: d.id,
+          companyId: d.companyId,
+          kind: d.documentTypeCode === '01' ? 'FACTURA' : 'NOTA_CREDITO',
+          number: fmtNumber(d.series, d.sequence),
+          accessKey: d.accessKey,
+          authorizationNumber: d.authorizationNumber,
+          authorizedAt: d.authorizedAt,
+          issueDate: d.issueDate,
+          buyerIdNumber: d.buyerIdNumber,
+          buyerName: d.buyerName,
+          buyerEmail: d.buyerEmail,
+          total: d.total,
+          reason: d.reason,
+          modified,
+          xml: d.xmlAuthorized,
+        },
+        d.id,
+        `doc-authorized-${d.id}`, // eventId estable
+      );
+    } catch (e: any) {
+      this.logger.warn(`publishAuthorized falló: ${e?.message}`);
     }
   }
 
