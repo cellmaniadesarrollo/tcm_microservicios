@@ -1,8 +1,1845 @@
-[
-  { "name": "BATERIA" },
-  { "name": "PANTALLA" },
-  { "name": "FLEX DE CARGA" },
-  { "name": "TAPA TRASERA" },
-  { "name": "CAMARA TRASERA" },
-  { "name": "PARLANTE" }
-]
+[{
+    "name": "IC CARGA P15E"
+},
+{
+    "name": "IC ENCENDIDO 5204"
+},
+{
+    "name": "IC POWER PM6250"
+},
+{
+    "name": "IC SPU13P"
+},
+{
+    "name": "MEMORIA NADN 512GB"
+},
+{
+    "name": "MEMORIA NAND 128GB"
+},
+{
+    "name": "PUNTA CAUTIN JABE SK2.5"
+},
+{
+    "name": "IC S2 MU205X01"
+},
+{
+    "name": "ALTAVOZ"
+},
+{
+    "name": "FLEX AURICULAR"
+},
+{
+    "name": "PALETA DE ACERO"
+},
+{
+    "name": "PANTALLA CON MARCO"
+},
+{
+    "name": "USIM"
+},
+{
+    "name": "BOTON HUELLA"
+},
+{
+    "name": "MARCO DE PANTALLA"
+},
+{
+    "name": "FLEX DE POWER"
+},
+{
+    "name": "CAMARA DELANTERA"
+},
+{
+    "name": "THUMB STICK"
+},
+{
+    "name": "CUCHILLA"
+},
+{
+    "name": "LIQUIDO PARA LIMPIAR PANTALLAS"
+},
+{
+    "name": "CARGADOR"
+},
+{
+    "name": "IC DE BLUETOOTH"
+},
+{
+    "name": "ANTENA"
+},
+{
+    "name": "DESTORNILLADOR ELECTRICO DE PRECISION"
+},
+{
+    "name": "LATA SUBLIMACION M3"
+},
+{
+    "name": "SPRINGS"
+},
+{
+    "name": "BASE PARA ALMACENAR"
+},
+{
+    "name": "BUSO"
+},
+{
+    "name": "PASTA PARA SOLDAR"
+},
+{
+    "name": "FUENTE DE PODER"
+},
+{
+    "name": "PALANCA"
+},
+{
+    "name": "EXTENSION"
+},
+{
+    "name": "CABLE IMPRESORA TYPE B"
+},
+{
+    "name": "CABLE HDTV"
+},
+{
+    "name": "CABLE DE RED"
+},
+{
+    "name": "CABLE USB-USB"
+},
+{
+    "name": "CABLE OPTICO"
+},
+{
+    "name": "PROTECTOR DE PALANCA"
+},
+{
+    "name": "ARO DE LUZ"
+},
+{
+    "name": "AUDIFONOS GAMER"
+},
+{
+    "name": "AUDIFONOS INPODS12"
+},
+{
+    "name": "CABLE IPHONE- TIPO C"
+},
+{
+    "name": "CABLE TIPO C"
+},
+{
+    "name": "CABLE V8"
+},
+{
+    "name": "CARGADOR XIAOMI"
+},
+{
+    "name": "CARGADOR DUAL IPHONE"
+},
+{
+    "name": "ESTUCHE REFORZADO"
+},
+{
+    "name": "AUDIFONOS AIRPODS"
+},
+{
+    "name": "ESTUCHE OTER BOX"
+},
+{
+    "name": "AUDIFONO"
+},
+{
+    "name": "SILLA"
+},
+{
+    "name": "RADIO"
+},
+{
+    "name": "JUEGO DE CAMARAS COMPLETAS"
+},
+{
+    "name": "ANALOGO"
+},
+{
+    "name": "FLEX PROGRAMADOR DE CAMARA JC"
+},
+{
+    "name": "PANTALLA LINEA XIAOMI REDMI NOTE 10 PRO"
+},
+{
+    "name": "FILTRO"
+},
+{
+    "name": "CUADRO"
+},
+{
+    "name": "PANTALLA PARA GLASS"
+},
+{
+    "name": "APPLE WATCH"
+},
+{
+    "name": "PARES DE POTENCIOMETROS"
+},
+{
+    "name": "CABLE AUDIO Y VIDEO"
+},
+{
+    "name": "PANTALLA LINEA"
+},
+{
+    "name": "PANTALLA SIN TOUCH"
+},
+{
+    "name": "IC POWER MT6359VNP"
+},
+{
+    "name": "PUNTA CAUTIN JABE 030"
+},
+{
+    "name": "BANDEJA SIM"
+},
+{
+    "name": "ENVIO"
+},
+{
+    "name": "IC PS4"
+},
+{
+    "name": "S PEN"
+},
+{
+    "name": "CIGARRERA"
+},
+{
+    "name": "TAZA"
+},
+{
+    "name": "LAPIZ OPTICO"
+},
+{
+    "name": "CBA"
+},
+{
+    "name": "AURICULAR"
+},
+{
+    "name": "TOUCH + OCA"
+},
+{
+    "name": "MICROFONO"
+},
+{
+    "name": "PILA BATERIA"
+},
+{
+    "name": "FLEX VOLUMEN POWER"
+},
+{
+    "name": "TESTER"
+},
+{
+    "name": "ALMOHADILLA PARA FACE ID"
+},
+{
+    "name": "MEMORIA"
+},
+{
+    "name": "CONVERTIDOR"
+},
+{
+    "name": "TV BOX"
+},
+{
+    "name": "MOUSE XO"
+},
+{
+    "name": "CABLE USB PARA MODEM"
+},
+{
+    "name": "CARGADOR IPHONE TIPO C - IPHONE"
+},
+{
+    "name": "PROTECTOR DE CAMARA"
+},
+{
+    "name": "MICA POSTERIOR"
+},
+{
+    "name": "SMARTHWATCH"
+},
+{
+    "name": "IPHONE CON ICLOUD"
+},
+{
+    "name": "PANTALLA ADQUIRIDO CELULAR"
+},
+{
+    "name": "CONSOLA OPEN BOX"
+},
+{
+    "name": "OPEN BOX TABLET"
+},
+{
+    "name": "CARGADOR XIAOMI PRO"
+},
+{
+    "name": "CABLE AUXILIAR LDNIO"
+},
+{
+    "name": "CARGADOR SAMSUNG"
+},
+{
+    "name": "JUGUETE"
+},
+{
+    "name": "R-SIM"
+},
+{
+    "name": "FUNDA"
+},
+{
+    "name": "OPEN BOX COMPLETO UNLOCK"
+},
+{
+    "name": "PLAY STATION 4 OPEN BOX"
+},
+{
+    "name": "TOMA TODO"
+},
+{
+    "name": "GLASS + OCA"
+},
+{
+    "name": "GLASS SIN OCA"
+},
+{
+    "name": "IC CONTROL TPS65635K"
+},
+{
+    "name": "IC PMIC 343500118-A8"
+},
+{
+    "name": "TAPA"
+},
+{
+    "name": "TOUCH + MARCO"
+},
+{
+    "name": "PIN DE CARGA"
+},
+{
+    "name": "MALLA CHUPA SUELDA DE ESTAÑO"
+},
+{
+    "name": "LAMINA OCA"
+},
+{
+    "name": "FLEX MAIN"
+},
+{
+    "name": "DREMEL"
+},
+{
+    "name": "GOMA PARA MARCO"
+},
+{
+    "name": "GOMA PARA PANTALLA"
+},
+{
+    "name": "SET DE DESTORNILLADORES"
+},
+{
+    "name": "BACK COVER"
+},
+{
+    "name": "CONTROL REMOTO"
+},
+{
+    "name": "PAR DE GUANTES"
+},
+{
+    "name": "BOTE PARA LIQUIDOS"
+},
+{
+    "name": "CAPACITORES"
+},
+{
+    "name": "FLEX DE SEÑAL DE ANTENA"
+},
+{
+    "name": "PUERTO DE CARGA"
+},
+{
+    "name": "DISCO DURO INTERNO"
+},
+{
+    "name": "LATA SUBLIMACION M2"
+},
+{
+    "name": "REGULADOR DE VOLTAJE"
+},
+{
+    "name": "ROLLO ETIQUETA TERMICA"
+},
+{
+    "name": "BATERIA"
+},
+{
+    "name": "BOTON POWER"
+},
+{
+    "name": "FLEX PROGRAMABLE DE BATERIA"
+},
+{
+    "name": "GLASS"
+},
+{
+    "name": "IC 3DABJFD"
+},
+{
+    "name": "IC PM 343500282"
+},
+{
+    "name": "IC POWER 1610A2"
+},
+{
+    "name": "IC POWER MU106X01-5"
+},
+{
+    "name": "IC SPU14P"
+},
+{
+    "name": "PLACA DE CARGA"
+},
+{
+    "name": "LENTE DE CAMARA"
+},
+{
+    "name": "PASTA TERMICA"
+},
+{
+    "name": "BISTURI"
+},
+{
+    "name": "PUNTA DE CAUTIN"
+},
+{
+    "name": "VENTILADOR"
+},
+{
+    "name": "GOMA"
+},
+{
+    "name": "CINTA DOBLE FAZ"
+},
+{
+    "name": "HERRAMIENTA DE APERTURA DE TELEFONO"
+},
+{
+    "name": "PLANCHA"
+},
+{
+    "name": "CAMARA"
+},
+{
+    "name": "PANTALLA HECHO GLASS"
+},
+{
+    "name": "BACKCOVER+TAPA"
+},
+{
+    "name": "FLEX DE VOLUMEN"
+},
+{
+    "name": "IC DE WIFI"
+},
+{
+    "name": "BOTON"
+},
+{
+    "name": "MOTOR DE CAMARA"
+},
+{
+    "name": "STENCIL"
+},
+{
+    "name": "ESPAGUETI TERMICO"
+},
+{
+    "name": "REMOVEDOR DE GOMA"
+},
+{
+    "name": "PINZA"
+},
+{
+    "name": "ADAPTADOR"
+},
+{
+    "name": "CINTA TERMICA"
+},
+{
+    "name": "TOALLAS DE LIMPIEZA"
+},
+{
+    "name": "CAUCHO"
+},
+{
+    "name": "POLARIZADO"
+},
+{
+    "name": "LLAVE"
+},
+{
+    "name": "SOPORTE"
+},
+{
+    "name": "CHIP"
+},
+{
+    "name": "POWER BANK"
+},
+{
+    "name": "FUNKO POP!"
+},
+{
+    "name": "VENTILADOR PARA LAPTOP"
+},
+{
+    "name": "DEDAL"
+},
+{
+    "name": "MOUSE"
+},
+{
+    "name": "SET MOUSE + PAD"
+},
+{
+    "name": "MOUSE ACER"
+},
+{
+    "name": "FLASH MEMORY"
+},
+{
+    "name": "FLASH MEMORY HIGH-SPEED"
+},
+{
+    "name": "OTG LDNIO"
+},
+{
+    "name": "HUMIFICADOR CANDLELIGHT"
+},
+{
+    "name": "CABLE USB- TIPO C"
+},
+{
+    "name": "CABLE TIPO C - TIPO C"
+},
+{
+    "name": "CUBO DE CARGA CELLMANIA"
+},
+{
+    "name": "CUBO DE CARGA DLM"
+},
+{
+    "name": "CARGADOR ECONOMICO IPHONE"
+},
+{
+    "name": "CUBO DE CARGA SAMSUNG"
+},
+{
+    "name": "CUBOS CARGA ORIGINAL"
+},
+{
+    "name": "CARGADOR TECNO TC"
+},
+{
+    "name": "NOKIA 110"
+},
+{
+    "name": "MICA ANTI-EMPAÑANTE"
+},
+{
+    "name": "ESTUCHE DISEÑO"
+},
+{
+    "name": "CARGADOR IPHONE"
+},
+{
+    "name": "CABLE AUXILIAR"
+},
+{
+    "name": "MICA FULL"
+},
+{
+    "name": "AMAZON"
+},
+{
+    "name": "ESTUCHE PARA PERSONALIZAR DOBLE"
+},
+{
+    "name": "ADHESIVO PARA PANTALLA"
+},
+{
+    "name": "IC ENCENDIDO"
+},
+{
+    "name": "FLEX DE PANTALLA"
+},
+{
+    "name": "REMOVEDOR ELECTRICO"
+},
+{
+    "name": "CABLES DE ARRANQUE"
+},
+{
+    "name": "CAMISETA"
+},
+{
+    "name": "PAD TERMICO"
+},
+{
+    "name": "PASTA FLUX"
+},
+{
+    "name": "DESTORNILLADOR"
+},
+{
+    "name": "IC MOSFET"
+},
+{
+    "name": "HUMIFICADOR"
+},
+{
+    "name": "OTG"
+},
+{
+    "name": "ADAPTADOR HDTV"
+},
+{
+    "name": "CONSOLA"
+},
+{
+    "name": "RELOJ DIGITAL"
+},
+{
+    "name": "TECLADO INALAMBRICO"
+},
+{
+    "name": "TECLADO GENIUS"
+},
+{
+    "name": "MOUSE GENIUS"
+},
+{
+    "name": "CABLE TIPO C- TIPO C"
+},
+{
+    "name": "CABLE IPHONE 1M"
+},
+{
+    "name": "CARGADOR CBA"
+},
+{
+    "name": "INFINIX"
+},
+{
+    "name": "CARGADOR INFINIX"
+},
+{
+    "name": "CUBO DE CARGA XIAOMI"
+},
+{
+    "name": "CARGADOR LDNIO TC-TC"
+},
+{
+    "name": "AUDIFONOS EARPHONES"
+},
+{
+    "name": "ESTUCHE SILICONA"
+},
+{
+    "name": "ESTUCHE MAGSAFE"
+},
+{
+    "name": "AGENDA"
+},
+{
+    "name": "POPSOKET"
+},
+{
+    "name": "ESTUCHE TRANSPARENTE MULTICOLOR"
+},
+{
+    "name": "MICA VIDRIO"
+},
+{
+    "name": "LECTOR"
+},
+{
+    "name": "TRADUCTOR"
+},
+{
+    "name": "JUEGO"
+},
+{
+    "name": "PAR DE PILAS"
+},
+{
+    "name": "CARGADOR ECONOMICO"
+},
+{
+    "name": "IC DE BIOS"
+},
+{
+    "name": "IPAD MINI 5 LCD"
+},
+{
+    "name": "KIT"
+},
+{
+    "name": "PLACA CON ICLOUD"
+},
+{
+    "name": "PANTALLA COLOCAR FLEX DE IMAGEN"
+},
+{
+    "name": "LCD ESPERANDO FLEX"
+},
+{
+    "name": "SERVICIO"
+},
+{
+    "name": "MEMBRANA"
+},
+{
+    "name": "OPEN BOX APPLE WATCH"
+},
+{
+    "name": "MEMORY CARD"
+},
+{
+    "name": "ESTUCHE MAGSAFE Y DISEÑO"
+},
+{
+    "name": "PALETA"
+},
+{
+    "name": "MANGO ERGONOMICO"
+},
+{
+    "name": "PLACA DE REPARACION"
+},
+{
+    "name": "FLEX EXTENSOR DE PANTALLA"
+},
+{
+    "name": "CAUTIN"
+},
+{
+    "name": "FLEX EXTENSOR DE PANTALLA OLED"
+},
+{
+    "name": "COTONETES"
+},
+{
+    "name": "ESTUCHE MAGSAFE Y BRILLO"
+},
+{
+    "name": "PANTALLA 13 PRO TOUCH UNA LINEA DAÑADA"
+},
+{
+    "name": "CARGADOR CIGARRERA"
+},
+{
+    "name": "PANTALLA CAMBIAR GLASS"
+},
+{
+    "name": "MANGO MAGNETICO"
+},
+{
+    "name": "PANTALLA PARA POSIBLE TOUCH"
+},
+{
+    "name": "PANTALLA ESPERA FLEX"
+},
+{
+    "name": "TELEVISIÓN SAMSUNG PLACA VALE"
+},
+{
+    "name": "MANTA"
+},
+{
+    "name": "CABLE MULTIUSOS"
+},
+{
+    "name": "CUBO DE CARGA IPHONE"
+},
+{
+    "name": "CUBO DE CARGA"
+},
+{
+    "name": "CELULAR COMPLETO"
+},
+{
+    "name": "ESTUCHE MOLANCANO"
+},
+{
+    "name": "PANTALLA REPARADO FLEX IMAGEN"
+},
+{
+    "name": "CONTROL"
+},
+{
+    "name": "JCID CAMERA TAG- ON  REPAIR FPC"
+},
+{
+    "name": "PALANCA OPEN BOX"
+},
+{
+    "name": "PANTALLA PARA FLEX"
+},
+{
+    "name": "AUDIO Y VIDEO"
+},
+{
+    "name": "BARRA DE SONIDO"
+},
+{
+    "name": "TRIPODE"
+},
+{
+    "name": "SWITCH"
+},
+{
+    "name": "FOCO"
+},
+{
+    "name": "ESTABILIZADOR"
+},
+{
+    "name": "BATERIA YIIKOO"
+},
+{
+    "name": "HILO PARA JUMPER"
+},
+{
+    "name": "ESTAÑO"
+},
+{
+    "name": "TECLADO"
+},
+{
+    "name": "RANCING BIG ADVENTURE GAME"
+},
+{
+    "name": "BLUETOOTH"
+},
+{
+    "name": "CABLE USB"
+},
+{
+    "name": "ESTUCHE PERSONALIZADO"
+},
+{
+    "name": "TOUCH + MARCO + OCA"
+},
+{
+    "name": "RSIM"
+},
+{
+    "name": "LATA SUBLIMACION"
+},
+{
+    "name": "RESINA"
+},
+{
+    "name": "ESPONJA"
+},
+{
+    "name": "SOPORTE CELULAR"
+},
+{
+    "name": "MICRO SD"
+},
+{
+    "name": "CABLE LDNIO TIPO C - IPHONE"
+},
+{
+    "name": "CABLE SAMSUNG USB - TIPO C"
+},
+{
+    "name": "DETECTOR"
+},
+{
+    "name": "IPHONE 13 PLACA ECHO BYPASS"
+},
+{
+    "name": "PRECALENTADORA"
+},
+{
+    "name": "ESTUCHE RETRO CUERO"
+},
+{
+    "name": "FLEX SENSOR DE PROXIMIDAD"
+},
+{
+    "name": "BC TOOLS"
+},
+{
+    "name": "FLEX TRUE TONE"
+},
+{
+    "name": "PLACA  PARA EXPANCION DE MEMORIA"
+},
+{
+    "name": "MODULO DE WIFI"
+},
+{
+    "name": "PLATAFORMA DE PLANTACION DE ESTAÑO"
+},
+{
+    "name": "ALCOHOL"
+},
+{
+    "name": "CABLE DE PODER"
+},
+{
+    "name": "ESTUCHE MAGSAFE BORDE RHINO"
+},
+{
+    "name": "ESTUCHE SILICONA APPLE"
+},
+{
+    "name": "GAME STICK"
+},
+{
+    "name": "BATERIA YIIKOO SIN FLEX"
+},
+{
+    "name": "ESTUCHE 360 MAGSAFE TRANSPARENTE"
+},
+{
+    "name": "IC DE AUDIO"
+},
+{
+    "name": "HILO PARA GLASS"
+},
+{
+    "name": "IC DE CARGA"
+},
+{
+    "name": "IC DE ENCENDIDO"
+},
+{
+    "name": "IC DE MEMORIA"
+},
+{
+    "name": "AUDIFONOS BUDS LITE 3"
+},
+{
+    "name": "SET GAMER"
+},
+{
+    "name": "ESTUCHE TRANSPARENTE"
+},
+{
+    "name": "CAJA ORGANIZADORA"
+},
+{
+    "name": "BROCHA"
+},
+{
+    "name": "PUNTA DREMEL"
+},
+{
+    "name": "PLAY STATION"
+},
+{
+    "name": "MOUSE PAD"
+},
+{
+    "name": "FOCO RECARGABLE"
+},
+{
+    "name": "CELULAR"
+},
+{
+    "name": "PANTALLA REMANUFACTURADA"
+},
+{
+    "name": "MODULADOR"
+},
+{
+    "name": "MODULO"
+},
+{
+    "name": "LUZ"
+},
+{
+    "name": "CIGARERA POWER 3.0"
+},
+{
+    "name": "AUDIFONOS SAMSUNG"
+},
+{
+    "name": "ESTUCHE OTTER BOX"
+},
+{
+    "name": "FLEX DE HUELLA"
+},
+{
+    "name": "FLEX PROGRAMABLE FACE ID"
+},
+{
+    "name": "IC HINSENSE AMPLIFICADOR RPM 674331"
+},
+{
+    "name": "IC POWER PM7150"
+},
+{
+    "name": "MEMORIA NAND 1TB"
+},
+{
+    "name": "PANTALLA"
+},
+{
+    "name": "PUNTA CAUTIN JABE 035"
+},
+{
+    "name": "TOUCH"
+},
+{
+    "name": "IC DE POWER S2MU205X01"
+},
+{
+    "name": "GLASS + MARCO + OCA"
+},
+{
+    "name": "IC DE POWER"
+},
+{
+    "name": "ALCOHOL ISOPROPILICO"
+},
+{
+    "name": "FLEX DE MAQUINA"
+},
+{
+    "name": "TAPA + LENTE CAMARA"
+},
+{
+    "name": "CABLE TERMICO"
+},
+{
+    "name": "BISEL"
+},
+{
+    "name": "FLEX HOME"
+},
+{
+    "name": "IC MANDO PS4"
+},
+{
+    "name": "JUEGO DE CAMARAS TRASERAS"
+},
+{
+    "name": "ESTUCHE PARA PERSONALIZAR"
+},
+{
+    "name": "ESTUCHE PARA PERSONALIZAR ABIERTO"
+},
+{
+    "name": "DISPARADOR DE CALOR"
+},
+{
+    "name": "LAMPARA"
+},
+{
+    "name": "POTENCIOMETRO"
+},
+{
+    "name": "IC REGULADOR"
+},
+{
+    "name": "DISIPADOR DE CALOR"
+},
+{
+    "name": "ROSIN"
+},
+{
+    "name": "MODULO DE CARGA"
+},
+{
+    "name": "IC CHIP"
+},
+{
+    "name": "ESTUCHE"
+},
+{
+    "name": "UPS"
+},
+{
+    "name": "FUNKO POP PERSONALIZADO"
+},
+{
+    "name": "HOLDER"
+},
+{
+    "name": "CABLE HDMI"
+},
+{
+    "name": "CABLE HDMI & VGA"
+},
+{
+    "name": "CABLE AUDIO-PARLANTE"
+},
+{
+    "name": "PARLANTE"
+},
+{
+    "name": "ALEXA"
+},
+{
+    "name": "AUDIFONOS WIRELESS"
+},
+{
+    "name": "CABLE AUDIO ADAPTADOR YESIDO TIPO C - AUX"
+},
+{
+    "name": "ADAPTADOR POP-UP WINDOW IPHONE-AUX"
+},
+{
+    "name": "CABLE TIPO C - IPHONE"
+},
+{
+    "name": "PAÑO DE LIMPIEZA"
+},
+{
+    "name": "IC MAX77705C"
+},
+{
+    "name": "FLEX DE CARGA"
+},
+{
+    "name": "MICROSCOPIO"
+},
+{
+    "name": "PROGRAMADORA"
+},
+{
+    "name": "PLACA"
+},
+{
+    "name": "CINTA"
+},
+{
+    "name": "IC DE REALTEK"
+},
+{
+    "name": "IC DE CONTROL"
+},
+{
+    "name": "CABLE ADAPTADOR"
+},
+{
+    "name": "CABLE AUX - IPHONE"
+},
+{
+    "name": "MEMORIA NAND 256GB"
+},
+{
+    "name": "CAMARA TRASERA"
+},
+{
+    "name": "PUNTA DE MULTIMETRO"
+},
+{
+    "name": "MOLDE"
+},
+{
+    "name": "FUENTE DE VOLTAJE"
+},
+{
+    "name": "IC PROCESADOR"
+},
+{
+    "name": "IPHONE XS BLACK  512GB"
+},
+{
+    "name": "LCD IPHONE 11"
+},
+{
+    "name": "REPETIDOR"
+},
+{
+    "name": "PROYECTOR"
+},
+{
+    "name": "AUDIFONOS"
+},
+{
+    "name": "FIGURA DE COLECCION"
+},
+{
+    "name": "GUANTES"
+},
+{
+    "name": "LENTE"
+},
+{
+    "name": "PANTALLA ESPERA GLASS"
+},
+{
+    "name": "CABEZAL"
+},
+{
+    "name": "BACK COVER CON SIM"
+},
+{
+    "name": "CHIP DE WIFI"
+},
+{
+    "name": "FLEX AURICULAR YOGI"
+},
+{
+    "name": "FLEX EXTENSOR"
+},
+{
+    "name": "PLANTILLA"
+},
+{
+    "name": "ESTACION DE CAUTIN"
+},
+{
+    "name": "STENCIL CON SOPORTE"
+},
+{
+    "name": "LENTE PARA CAMARA DE MICROSCOPIO"
+},
+{
+    "name": "ENCLOUSURE"
+},
+{
+    "name": "DISCO SOLIDO"
+},
+{
+    "name": "ESTUCHE MAGSAFE SILICONA"
+},
+{
+    "name": "ESTUCHE OTTER BOX MAGSAFE"
+},
+{
+    "name": "ESTUCHE TRANSPARENTE DISEÑO 3 EN 1"
+},
+{
+    "name": "AGENDA CON POSTERIOR TRANSPARENTE"
+},
+{
+    "name": "COMPUTADORA"
+},
+{
+    "name": "OPEN BOX LAPTOP"
+},
+{
+    "name": "AUDIFONOS ECONOMICOS"
+},
+{
+    "name": "CARGADOR TIPO C"
+},
+{
+    "name": "ESTUCHE REDMI NOTE 13 4G"
+},
+{
+    "name": "CARGADOR DE PARED DE CELULAR"
+},
+{
+    "name": "ESTUCHE LAPTOP"
+},
+{
+    "name": "ESTUCHE 360°"
+},
+{
+    "name": "MICA SENCILLA"
+},
+{
+    "name": "CABLE"
+},
+{
+    "name": "MICA"
+},
+{
+    "name": "OPEN BOX CELULAR"
+},
+{
+    "name": "ESTUCHE CASETIFY"
+},
+{
+    "name": "CARGADOR IPHONE ORIGINAL TIPO C - C"
+},
+{
+    "name": "IPAD OPEN BOX"
+},
+{
+    "name": "ESTUCHE MAGSAFE Y PROTECTOR DE CAMARAS"
+},
+{
+    "name": "PANTALLA GLASS"
+},
+{
+    "name": "OPEN BOX IPAD"
+},
+{
+    "name": "LUCES LED"
+},
+{
+    "name": "BARRA DE LIMPIEZA"
+},
+{
+    "name": "TOUCH SELLAR"
+},
+{
+    "name": "TABLET"
+},
+{
+    "name": "VENTOSA"
+},
+{
+    "name": "FLEX DE CAMARA TRASERA X1"
+},
+{
+    "name": "PANTALLA PARA PRUEBAS"
+},
+{
+    "name": "FLEX EXTENSOR DE FACE ID"
+},
+{
+    "name": "IC DE TOUCH"
+},
+{
+    "name": "BOX"
+},
+{
+    "name": "ALMOHADILLA DE SOLDADURA"
+},
+{
+    "name": "MICA FULL ANTIESPIA"
+},
+{
+    "name": "ESTUCHE MALLA"
+},
+{
+    "name": "PANTALLA FLEX LADO DERECHO DAÑADO"
+},
+{
+    "name": "BATERIA YIIKOO DE DIAGNOSTICO"
+},
+{
+    "name": "BATERIA YIIKOO SIN FLEX HC"
+},
+{
+    "name": "BATERIA YIIKOO HC"
+},
+{
+    "name": "PANTALLA GENERICA"
+},
+{
+    "name": "LCD ESPERANDO BLACKLIGHT"
+},
+{
+    "name": "PANTALLA PARA POSIBLE GLASS"
+},
+{
+    "name": "MARCO DE PRUEBA"
+},
+{
+    "name": "STENCIL + MOLDE"
+},
+{
+    "name": "CEPILLO"
+},
+{
+    "name": "FLEX EXTENSOR DE BATERIA"
+},
+{
+    "name": "FUENTE DE LUZ DE MICROSCOPIO"
+},
+{
+    "name": "ESTUCHE SILICONA NIÑOS"
+},
+{
+    "name": "ESTUCHE SILICONA CARTOON NIÑOS"
+},
+{
+    "name": "ESTUCHE ACOLCHONADO"
+},
+{
+    "name": "MAQUINA DE PELUCHES"
+},
+{
+    "name": "COMBO"
+},
+{
+    "name": "PANTALLA FALTA IC"
+},
+{
+    "name": "FLEX IMAGEN COMPROBAR"
+},
+{
+    "name": "IPAD"
+},
+{
+    "name": "CELULAR ACTIVACIÓN"
+},
+{
+    "name": "CALIBRADOR"
+},
+{
+    "name": "TARJETA"
+},
+{
+    "name": "PANTALLA POLARIZADO AFECTADO"
+},
+{
+    "name": "CELULAR COMPLETO PAYJOY"
+},
+{
+    "name": "ROUTER"
+},
+{
+    "name": "PANTALLA ESPERANDO POLARIZADO MÁS OCA"
+},
+{
+    "name": "PANTALLA FALLA TOUCH"
+},
+{
+    "name": "PANTALLA CON NEGRITO"
+},
+{
+    "name": "WATCH ADQUIRIDO REPUESTOS VALE LCD"
+},
+{
+    "name": "WOKI TOKI"
+},
+{
+    "name": "ROKU"
+},
+{
+    "name": "BATERIA EQUIPO"
+},
+{
+    "name": "PANTALLA MOJADA"
+},
+{
+    "name": "VIBRADOR"
+},
+{
+    "name": "IPHONE 4"
+},
+{
+    "name": "VOLANTE PS4"
+},
+{
+    "name": "ESTUCHE PARA CORREA"
+},
+{
+    "name": "PLACA UNLOCK"
+},
+{
+    "name": "LECTOR DUAL SIM Y BANDEJA SIM"
+},
+{
+    "name": "BACKCOVER MODIFICADO"
+},
+{
+    "name": "PULSANTE INTERNO DE VOLUMEN Y POWER"
+},
+{
+    "name": "CARCASA"
+},
+{
+    "name": "ESTUCHE MALLA MAGSAFE"
+},
+{
+    "name": "CORREA"
+},
+{
+    "name": "PROTECTOR DE CARGADOR"
+},
+{
+    "name": "ESTUCHE GAMUZA"
+},
+{
+    "name": "ELEVADOR DE MICROSCOPIO"
+},
+{
+    "name": "BOLSA"
+},
+{
+    "name": "ESTUCHE MAGSAFE Y PROTECTOR DE TAPA"
+},
+{
+    "name": "ALMOHADILLA"
+},
+{
+    "name": "GOOGLE"
+},
+{
+    "name": "BATERIA NASAN"
+},
+{
+    "name": "ESTUCHE MAGSAFE CUERO"
+},
+{
+    "name": "ANILLO"
+},
+{
+    "name": "ADAPTADOR OTG"
+},
+{
+    "name": "PALETA METALICA"
+},
+{
+    "name": "ESTUCHE CON TARJETERO"
+},
+{
+    "name": "ESTUCHE 360 SILICONA"
+},
+{
+    "name": "ESTUCHE MAGSAFE MULTICOLOR"
+},
+{
+    "name": "ESTUCHE MAGSAFE 360 SILICONA"
+},
+{
+    "name": "TARJETA MAGNETICA LANRUI TOOL"
+},
+{
+    "name": "MINI ESTACION DE SOLDADURA"
+},
+{
+    "name": "JUNTA DE ESTAÑO"
+},
+{
+    "name": "PAR DE BROCAS"
+},
+{
+    "name": "STENCIL PARA REBALING DE IC DE LCD LANRUI TOOL"
+},
+{
+    "name": "FLEX DE TOUCH"
+},
+{
+    "name": "FLEX DE PANTALLA CON IC LG"
+},
+{
+    "name": "FLEX DE PANTALLA CON IC SAMSUNG"
+},
+{
+    "name": "FLEX DB MEP"
+},
+{
+    "name": "FLEX HEICARD MEP"
+},
+{
+    "name": "PAR DE PILAS RECARGABLES"
+},
+{
+    "name": "LUZ LED"
+},
+{
+    "name": "TARJETA DE RED"
+},
+{
+    "name": "MICA DE VIDRIO ANTIESPIA MAGIC BOX"
+},
+{
+    "name": "ESTUCHE DROP PLUS MAGSAFE"
+},
+{
+    "name": "PANTALLA NEGRITO"
+},
+{
+    "name": "REDMI WATCH"
+},
+{
+    "name": "PROTECTOR"
+},
+{
+    "name": "BATERIA SIN FLEX"
+},
+{
+    "name": "VASO TERMICO"
+},
+{
+    "name": "ESTUCHE 360 DISEÑOS"
+},
+{
+    "name": "PILA"
+},
+{
+    "name": "MASILLA TERMICA"
+},
+{
+    "name": "PANTALLA OLED FORWARD"
+},
+{
+    "name": "PANTALLA FORWARD"
+},
+{
+    "name": "MICA DE VIDRIO MAGIC BOX"
+},
+{
+    "name": "MOBILE"
+},
+{
+    "name": "DROPTAG"
+},
+{
+    "name": "FLEX MEP ESIM PRO"
+},
+{
+    "name": "FUENTE DE ALIMENTACION"
+},
+{
+    "name": "AMPERIMETRO DE PRECISION"
+},
+{
+    "name": "ESTACION DE CALOR"
+},
+{
+    "name": "STENCIL + MOLDE Y BASE"
+},
+{
+    "name": "NFC"
+},
+{
+    "name": "PLACA MILO"
+},
+{
+    "name": "MANDO"
+},
+{
+    "name": "GLASS+OCA+POLARIZADO"
+},
+{
+    "name": "MICA DE VIDRIO ANTIESPIA"
+},
+{
+    "name": "IMPRESORA"
+},
+{
+    "name": "CELULAR TECLAS"
+},
+{
+    "name": "TINTA"
+},
+{
+    "name": "ACRILICO"
+},
+{
+    "name": "PANTALLA Y PLACA"
+},
+{
+    "name": "RAY-BAN"
+},
+{
+    "name": "ESTUCHE KEVLAR MAGSAFE"
+},
+{
+    "name": "ESTUCHE CUERO"
+},
+{
+    "name": "BRAZALETE"
+},
+{
+    "name": "ESTUCHE MAGSAFE-ANILLO SOPORTE"
+},
+{
+    "name": "JENGA"
+},
+{
+    "name": "LCD"
+},
+{
+    "name": "CAMARA FRONTAL DE FACE ID"
+},
+{
+    "name": "KIT DE SOPORTE PARA MICROSCOPIO"
+},
+{
+    "name": "ADAPTADOR PARA CAMARA DE MICROSCOPIO"
+},
+{
+    "name": "KIT DE HERRAMIENTAS"
+},
+{
+    "name": "CAJA"
+},
+{
+    "name": "IC DE ALIMENTACION"
+},
+{
+    "name": "MAQUINA"
+},
+{
+    "name": "PLACA MADRE"
+},
+{
+    "name": "STENCIL DE REBALLING BGA"
+},
+{
+    "name": "STENCIL AMAOE DE REBALLING BGA"
+},
+{
+    "name": "TEFLON"
+},
+{
+    "name": "ARRANCADOR"
+},
+{
+    "name": "CELULAR PANTALLA GENERICA"
+},
+{
+    "name": "BATERIA AMPSENTRIX SIN FLEX 4850 MAH"
+},
+{
+    "name": "BATERIA DE DIAGNOSTICO AMPSENTRIX"
+},
+{
+    "name": "CARPLAY"
+},
+{
+    "name": "JAULA"
+},
+{
+    "name": "GAME BOY"
+},
+{
+    "name": "ESFERAS"
+},
+{
+    "name": "PROTECTOR DE CAMARA COMPLETO"
+},
+{
+    "name": "PLACA PAY JOY"
+},
+{
+    "name": "PLACA BYPASS"
+},
+{
+    "name": "DISPOSITIVO COMPLETO"
+},
+{
+    "name": "ESTUCHE CUERO MAGSAFE"
+},
+{
+    "name": "STICKER"
+},
+{
+    "name": "VENTILADOR PHONE"
+},
+{
+    "name": "CORREA APPLE WATCH SILICONA"
+},
+{
+    "name": "CORREA APPLE WATCH NAILO DEPORTIVO"
+},
+{
+    "name": "CORREA APPLE WATCH DEPORTIVO SILICONA"
+},
+{
+    "name": "CELULAR SIN PANTALLA"
+},
+{
+    "name": "CARGADOR INALAMBRICO"
+},
+{
+    "name": "LIQUIDO"
+},
+{
+    "name": "MICA LAPTOP"
+},
+{
+    "name": "PROTECTOR DE TECLADO"
+},
+{
+    "name": "ESIM"
+},
+{
+    "name": "PLACA LIBRE"
+},
+{
+    "name": "FLEX PROGRAMABLE DE CAMARA TAG-ON PARA SOLDAR"
+},
+{
+    "name": "PROTECTOR LENTE DE CAMARA YESIDO"
+},
+{
+    "name": "PANTALLA CON DESTELLOS"
+},
+{
+    "name": "GAMEPAD"
+},
+{
+    "name": "AIRTAG"
+},
+{
+    "name": "HDMI"
+},
+{
+    "name": "HP"
+},
+{
+    "name": "CELULAR REFURBISHED"
+},
+{
+    "name": "ESTACION DE CARGA"
+},
+{
+    "name": "PASTA DE SOLDADURA YCS ESTAÑO"
+},
+{
+    "name": "ALICATE"
+},
+{
+    "name": "GOMA UV"
+},
+{
+    "name": "JUEGO DE CABEZALES DE PULIDO"
+},
+{
+    "name": "JUEGO DE CUCHILLAS DE PRECISION"
+},
+{
+    "name": "JUEGO CUCHILLAS RASPADORAS"
+},
+{
+    "name": "PINZA CURVA"
+},
+{
+    "name": "PINZA RECTA"
+},
+{
+    "name": "KIT DE DESARMADORES"
+},
+{
+    "name": "PLANTILLA DE POSICIONAMIENTO"
+},
+{
+    "name": "PANTALLA PARA SACAR LINEAS"
+},
+{
+    "name": "I2C"
+},
+{
+    "name": "DISCO DURO EXTERNO"
+},
+{
+    "name": "CABLE TEAMCELLMANIA"
+},
+{
+    "name": "TOUCH+OCA SAMSUNG"
+},
+{
+    "name": "TOUCH+OCA LG"
+}]

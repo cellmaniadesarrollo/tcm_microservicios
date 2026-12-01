@@ -27,6 +27,7 @@ services:
       - SHOPIFY_ACCESS_TOKEN=${SHOPIFY_ACCESS_TOKEN}
       - SHOPIFY_WEBHOOK_SECRET=${SHOPIFY_WEBHOOK_SECRET}
       - SHOPIFY_API_VERSION=${SHOPIFY_API_VERSION}
+      - SHOPIFY_CREDENTIALS_ENCRYPTION_KEY=${SHOPIFY_CREDENTIALS_ENCRYPTION_KEY}
     networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3000,path:'/health'}, r => process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]
