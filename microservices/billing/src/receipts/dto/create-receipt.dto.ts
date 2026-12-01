@@ -7,6 +7,8 @@ export interface CreateReceiptDto {
   paymentMethod: string;
   total: number;
   autoPrint?: boolean; // imprimir al crear
+  customerId?: string; // NUEVO: cliente para acumular puntos
+  driverId?: string;   // NUEVO: motorizado (comparte puntos)
   lines: {
     productId?: string;
     lotId?: string;

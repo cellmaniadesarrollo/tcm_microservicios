@@ -11,6 +11,7 @@ import { DiscountsModule } from '../discounts/discounts.module';
 import { DocumentsModule } from '../documents/documents.module';
 import { BroadcastModule } from '../broadcast/broadcast.module';
 import { PrintRequestService } from '../documents/services/print-request.service';
+import { PointsModule } from '../points/points.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { PrintRequestService } from '../documents/services/print-request.service
     DiscountsModule,
     DocumentsModule,
     BroadcastModule,
+    PointsModule,
   ],
   controllers: [ReceiptsController],
   providers: [ReceiptSequenceService, ReceiptsService, PrintRequestService],

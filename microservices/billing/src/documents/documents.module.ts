@@ -14,6 +14,7 @@ import { StockReconcileCron } from './cron/stock-reconcile.cron';
 import { BroadcastModule } from '../broadcast/broadcast.module';
 import { KafkaModule } from '../kafka/kafka.module';
 import { PrintRequestService } from './services/print-request.service';
+import { PointsModule } from '../points/points.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { PrintRequestService } from './services/print-request.service';
     SignaturesModule,
     BroadcastModule,
     KafkaModule,
+    PointsModule,
     ClientsModule.register([
       {
         name: INVENTORY_CORE_CLIENT,
