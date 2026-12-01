@@ -13,8 +13,9 @@ import { buildAccessKey } from '../helpers/access-key.helper';
 import { calculateTotals, LineInput } from '../helpers/totals.helper';
 import { StockClientService } from '../../documents/services/stock-client.service';
 import { SriSequenceService } from './sri-sequence.service';
-import { SriEmissionService } from './sri-emission.service'; // CAMBIO
-import { VatRatesService } from './vat-rates.service'; // CAMBIO
+import { SriEmissionService } from './sri-emission.service';
+import { VatRatesService } from './vat-rates.service';
+import { PointsService } from '../../points/services/points.service'; // PUNTOS
 
 const money = (cents: number) => (cents / 100).toFixed(2);
 
@@ -24,7 +25,6 @@ import { creatorFields } from '../../users-employees-events/helpers/creator.help
 export class SriDocumentsService {
   private readonly logger = new Logger(SriDocumentsService.name);
 
-  // CAMBIO: ya no inyecta documents, s3, signing, submission ni broadcast
   constructor(
     private readonly ds: DataSource,
     private readonly issuers: IssuersService,
@@ -33,6 +33,7 @@ export class SriDocumentsService {
     private readonly stock: StockClientService,
     private readonly vatRates: VatRatesService,
     private readonly emission: SriEmissionService,
+    private readonly points: PointsService, // PUNTOS
   ) {}
 
   async createInvoice(companyId: string, userId: string, dto: CreateInvoiceDto) {
@@ -48,7 +49,7 @@ export class SriDocumentsService {
     const series = r.establishmentCode + r.emissionPointCode;
 
     // tarifas desde el catálogo (nunca confiar en el porcentaje del front)
-    const rates = await this.vatRates.load(dto.lines.map((l) => l.vatRateCode)); // CAMBIO
+    const rates = await this.vatRates.load(dto.lines.map((l) => l.vatRateCode));
 
     const created = await this.ds.transaction(async (m) => {
       try {
@@ -107,6 +108,18 @@ export class SriDocumentsService {
         if (paid !== Math.round(Number(t.total) * 100))
           throw new BadRequestException('La suma de los pagos no coincide con el total.');
 
+        // PUNTOS: consumidor final con límite y cliente resuelto desde la réplica
+        if (dto.buyerIdTypeCode === '07' && Number(t.total) > PointsService.CF_LIMIT)
+          throw new BadRequestException('Consumidor final: máximo $50. Ingresa los datos del cliente.');
+
+        const resolvedCustomer = await this.points.resolveCustomerId(
+          m,
+          companyId,
+          dto.buyerIdNumber,
+          dto.buyerIdTypeCode,
+        );
+        const customerId = resolvedCustomer != null ? Number(resolvedCustomer) : null;
+
         // 3) Secuencia, clave de acceso y guardado
         const sequence = await this.sequences.next(
           { companyId, issuerId: r.issuer.id, documentTypeCode: '01', series },
@@ -128,6 +141,8 @@ export class SriDocumentsService {
           signatureId: r.signatureId,
           branchId: dto.branchId,
           orderId: dto.orderId ?? null,
+          customerId, // PUNTOS: resuelto en el servidor
+          driverId: dto.driverId ?? null,
           documentTypeCode: '01',
           environmentCode: String(r.issuer.environment),
           emissionTypeCode: String(r.issuer.emissionType),
@@ -204,7 +219,7 @@ export class SriDocumentsService {
       }
     });
 
-    // CAMBIO: XML -> firma -> aviso -> envío en segundo plano, todo en un solo paso
+    // XML -> firma -> aviso -> envío en segundo plano, todo en un solo paso
     const signed = await this.emission.finalize(companyId, created.id);
 
     // Si firmó, devolvemos el estado real (FIRMADO) sin los XML pesados.
@@ -214,9 +229,6 @@ export class SriDocumentsService {
     }
     return created;
   }
-
-  // CAMBIO: eliminados buildAndStoreXml, trySign, sendInBackground, loadVatRates y notify
-  // (ahora viven en SriEmissionService y VatRatesService)
 
   /** Tarifas de IVA activas. */
   async listVatRates() {
@@ -238,7 +250,7 @@ export class SriDocumentsService {
     return { items };
   }
 
-  // CAMBIO: filtro opcional por tipo de documento (01 factura, 04 NC, 05 ND)
+  // Filtro opcional por tipo de documento (01 factura, 04 NC, 05 ND)
   async list(companyId: string, documentTypeCode?: string) {
     const items = await this.ds.getRepository(SriDocument).find({
       where: { companyId, ...(documentTypeCode ? { documentTypeCode } : {}) },
@@ -307,7 +319,7 @@ export class SriDocumentsService {
       order: { lines: { position: 'ASC' } },
     });
     if (!doc) throw new BadRequestException('Documento no encontrado.');
-    // CAMBIO: esta corrección solo aplica a facturas (la NC tiene otra estructura)
+    // Esta corrección solo aplica a facturas (la NC tiene otra estructura)
     if (doc.documentTypeCode !== '01')
       throw new BadRequestException('Solo se pueden corregir facturas con este método.');
     if (!['DEVUELTO', 'NAT'].includes(doc.statusCode))
@@ -341,7 +353,7 @@ export class SriDocumentsService {
         throw new BadRequestException('Una línea no pertenece a esta factura.');
     }
 
-    const rates = await this.vatRates.load( // CAMBIO
+    const rates = await this.vatRates.load(
       lines.map((l) => edits.get(l.id)?.vatRateCode ?? l.vatRateCode),
     );
 
@@ -375,6 +387,10 @@ export class SriDocumentsService {
     const t = calculateTotals(lineInputs, { tip: Number(doc.tip) });
     const newTotalCents = Math.round(Number(t.total) * 100);
 
+    // PUNTOS: consumidor final con límite
+    if (dto.buyerIdTypeCode === '07' && Number(t.total) > PointsService.CF_LIMIT)
+      throw new BadRequestException('Consumidor final: máximo $50. Ingresa los datos del cliente.');
+
     // ── Pagos: con un solo pago se ajusta; con varios debe seguir cuadrando ──
     const payments = doc.payments ?? [];
     const paidCents = payments.reduce((s, p) => s + Math.round(Number(p.amount) * 100), 0);
@@ -384,11 +400,21 @@ export class SriDocumentsService {
       );
 
     await this.ds.transaction(async (m) => {
+      // PUNTOS: el comprador pudo cambiar, se resuelve de nuevo
+      const resolvedCustomer = await this.points.resolveCustomerId(
+        m,
+        companyId,
+        dto.buyerIdNumber,
+        dto.buyerIdTypeCode,
+      );
+      const customerId = resolvedCustomer != null ? Number(resolvedCustomer) : null;
+
       // La condición por estado evita dos reenvíos simultáneos
       const res = await m.update(
         SriDocument,
         { id, companyId, statusCode: doc.statusCode },
         {
+          customerId, // PUNTOS
           buyerIdTypeCode: dto.buyerIdTypeCode,
           buyerIdNumber: dto.buyerIdNumber.trim(),
           buyerName: dto.buyerName.trim().toUpperCase(),
@@ -428,7 +454,6 @@ export class SriDocumentsService {
       }
     });
 
-    // CAMBIO: un solo paso en lugar de buildAndStoreXml + trySign + notify + sendInBackground
     const signed = await this.emission.finalize(companyId, id);
 
     return { id, signed };

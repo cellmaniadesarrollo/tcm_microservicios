@@ -18,6 +18,7 @@ import { BroadcastModule } from '../broadcast/broadcast.module';
 import { CreditNotesService } from './services/credit-notes.service';
 import { SriEmissionService } from './services/sri-emission.service';
 import { VatRatesService } from './services/vat-rates.service';
+import { PointsModule } from '../points/points.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { VatRatesService } from './services/vat-rates.service';
     DocumentsModule,
     AwsS3Module,
     BroadcastModule,
+    PointsModule,
   ],
   controllers: [SriDocumentsController],
   providers: [

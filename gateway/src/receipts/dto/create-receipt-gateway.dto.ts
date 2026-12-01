@@ -42,4 +42,10 @@ export class CreateReceiptGatewayDto {
 
   /** Imprimir automáticamente al crear el recibo. */
   @IsOptional() @IsBoolean() autoPrint?: boolean;
+
+  /** Cliente que acumula puntos (opcional: sin él no hay puntos). */
+  @IsOptional() @IsUUID() customerId?: string;
+
+  /** Motorizado que comparte los puntos (opcional). */
+  @IsOptional() @IsUUID() driverId?: string;
 }
