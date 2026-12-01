@@ -279,7 +279,7 @@ jobs:
             docker image prune -f
             echo "🎉 Tarea finalizada con éxito."
 
-  # ─────────────────────────────────────────────
+              # ─────────────────────────────────────────────
   # 4. CLEANUP: limpieza de Docker tras un deploy exitoso
   # ─────────────────────────────────────────────
   cleanup:
@@ -306,11 +306,11 @@ jobs:
             echo "🧹 Redes sin uso..."
             docker network prune -f
 
-            echo "🧹 Imágenes sin uso (con más de 72h, para conservar margen de rollback)..."
-            docker image prune -a -f --filter "until=72h"
+            echo "🧹 Imágenes sin uso (con más de 24h, para conservar margen de rollback)..."
+            docker image prune -a -f --filter "until=24h"
 
             echo "🧹 Caché de build..."
-            docker builder prune -f --filter "until=72h"
+            docker builder prune -f --filter "until=24h"
 
             echo "🧹 Volúmenes anónimos sin uso..."
             docker volume prune -f
