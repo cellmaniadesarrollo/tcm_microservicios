@@ -4,17 +4,17 @@ import { Column, Entity, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from
 @Unique(['companyId', 'codeEstablecimiento'])
 export class PrintEndpoint {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
   @Column({ name: 'company_id', type: 'varchar' })
-  companyId: string;
+  companyId!: string;
 
   @Column({ name: 'code_establecimiento', type: 'varchar', length: 3 })
-  codeEstablecimiento: string;
+  codeEstablecimiento!: string;
 
   @Column({ type: 'varchar' })
-  url: string;
+  url!: string;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
-  updatedAt: Date;
+  updatedAt!: Date;
 }

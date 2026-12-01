@@ -89,6 +89,7 @@ export class SriSubmissionService {
         ? { number: fmtNumber(modified.series, modified.sequence), issueDate: modified.issueDate }
         : null,
       xml: d.xmlAuthorized,
+      autoPrint: d.autoPrint ?? false,
     };
   }
 

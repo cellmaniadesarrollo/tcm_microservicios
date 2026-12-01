@@ -24,4 +24,8 @@ export class ReceiptsService {
   findOne(id: string, user: UserCtx) {
     return this.billing.send('get_receipt', { id, user });
   }
+
+  print(id: string, user: UserCtx) {
+    return this.billing.send('print_receipt', { id, user });
+  }
 }
