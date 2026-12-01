@@ -13,6 +13,7 @@ import { INVENTORY_CORE_CLIENT, StockClientService } from './services/stock-clie
 import { StockReconcileCron } from './cron/stock-reconcile.cron';
 import { BroadcastModule } from '../broadcast/broadcast.module';
 import { KafkaModule } from '../kafka/kafka.module';
+import { PrintRequestService } from './services/print-request.service';
 
 @Module({
   imports: [
@@ -35,8 +36,8 @@ import { KafkaModule } from '../kafka/kafka.module';
   controllers: [DocumentsController],
   providers: [
     DocumentsService, DocumentMapper, SriXmlRenderer, SigningService, SriClientService,
-    SriSubmissionService, StockClientService, StockReconcileCron,
+    SriSubmissionService, StockClientService, StockReconcileCron, PrintRequestService,
   ],
-  exports: [DocumentsService, SigningService, SriSubmissionService, StockClientService],
+  exports: [DocumentsService, SigningService, SriSubmissionService, StockClientService, PrintRequestService],
 })
 export class DocumentsModule {}

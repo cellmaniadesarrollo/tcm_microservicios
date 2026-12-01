@@ -53,4 +53,8 @@ export class SriDocumentsService {
   retryDocument(documentId: string, user: UserCtx) {
     return this.billing.send('retry_document', { documentId, user });
   }
+
+  printDocument(documentId: string, user: UserCtx) {
+    return this.billing.send('print_document', { documentId, user });
+  }
 }

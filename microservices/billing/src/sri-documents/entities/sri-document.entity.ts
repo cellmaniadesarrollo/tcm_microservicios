@@ -90,5 +90,8 @@ export class SriDocument {
   /** NONE | ISSUED (descontado) | RETURNED (devuelto) */
   @Column({ name: 'stock_state', type: 'varchar', length: 10, default: 'NONE' }) stockState!: string;
 
+  /** Imprimir automáticamente al autorizarse. */
+  @Column({ name: 'auto_print', type: 'boolean', default: false }) autoPrint!: boolean;
+
   @Column({ name: 'sri_messages', type: 'jsonb', nullable: true }) sriMessages!: unknown[] | null;
 }

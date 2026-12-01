@@ -71,4 +71,9 @@ export class SriDocumentsController {
   retry(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
     return this.service.retryDocument(id, this.ctx(user));
   }
+
+  @Post(':id/print')
+  print(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+    return this.service.printDocument(id, this.ctx(user));
+  }
 }

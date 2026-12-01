@@ -149,6 +149,7 @@ export class SriDocumentsService {
           tip: t.tip,
           total: t.total,
           clientRequestId: dto.clientRequestId,
+          autoPrint: dto.autoPrint ?? false,
           lines: t.lines,
           payments: dto.payments.map((p) => ({
             methodCode: p.methodCode,
