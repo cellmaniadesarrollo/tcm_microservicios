@@ -278,3 +278,42 @@ jobs:
 
             docker image prune -f
             echo "🎉 Tarea finalizada con éxito."
+
+  # ─────────────────────────────────────────────
+  # 4. CLEANUP: limpieza de Docker tras un deploy exitoso
+  # ─────────────────────────────────────────────
+  cleanup:
+    needs: [plan, deploy]
+    if: ${{ success() && contains(fromJSON('["deploy_smart","deploy_force"]'), inputs.action_type) && needs.plan.outputs.has_builds == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Limpiar Docker en la EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          port: ${{ secrets.EC2_PORT }}
+          command_timeout: 15m
+          script: |
+            set -e
+            echo "💾 Espacio ANTES:"
+            docker system df
+
+            echo "🧹 Contenedores detenidos..."
+            docker container prune -f
+
+            echo "🧹 Redes sin uso..."
+            docker network prune -f
+
+            echo "🧹 Imágenes sin uso (con más de 72h, para conservar margen de rollback)..."
+            docker image prune -a -f --filter "until=72h"
+
+            echo "🧹 Caché de build..."
+            docker builder prune -f --filter "until=72h"
+
+            echo "🧹 Volúmenes anónimos sin uso..."
+            docker volume prune -f
+
+            echo "💾 Espacio DESPUÉS:"
+            docker system df
