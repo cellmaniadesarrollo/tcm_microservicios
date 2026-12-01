@@ -127,6 +127,9 @@ export class SriEmissionService {
         totalDiscount: d.totalDiscount,
         vatValue: d.vatValue,
         lines: d.lines,
+        createdByName: d.createdByName,
+        modifiedDocumentId: d.modifiedDocumentId,
+        reason: d.reason,
       });
     } catch (e: any) {
       this.logger.warn(`notify falló: ${e?.message}`);
