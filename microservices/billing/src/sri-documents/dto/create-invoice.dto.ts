@@ -20,9 +20,12 @@ export class InvoicePaymentDto {
 export class CreateInvoiceDto {
   clientRequestId!: string;
   branchId!: string;
-  emissionPointId?: string; // opcional: si no llega, se usa el punto por defecto de la sucursal
+  emissionPointId?: string;
   issueDate!: string;      // YYYY-MM-DD
-  orderId?: string;        // opcional, para conectar ventas después
+  orderId?: string;
+
+  customerId?: string;     // NUEVO: cliente para acumular puntos
+  driverId?: string;       // NUEVO: motorizado (comparte puntos)
 
   buyerIdTypeCode!: string;
   buyerIdNumber!: string;
@@ -33,5 +36,5 @@ export class CreateInvoiceDto {
   lines!: InvoiceLineDto[];
   payments!: InvoicePaymentDto[];
   tip?: number;
-  autoPrint?: boolean;     // imprimir al autorizarse
+  autoPrint?: boolean;
 }

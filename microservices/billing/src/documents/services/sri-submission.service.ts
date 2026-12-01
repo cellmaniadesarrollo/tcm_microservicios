@@ -8,6 +8,7 @@ import { SRI_BUCKET, sriXmlKey } from '../helpers/xml-storage.helper';
 import { SriClientService, SriMessage } from './sri-client.service';
 import { StockClientService } from './stock-client.service';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
+import { PointsService } from '../../points/services/points.service';
 
 const ST = {
   RECEIVED: 'RECIBIDO',
@@ -42,6 +43,7 @@ export class SriSubmissionService {
     private readonly stock: StockClientService,
     private readonly broadcast: BroadcastService,
     private readonly kafka: KafkaProducerService,
+    private readonly points: PointsService,
   ) {}
 
   /** Relee el documento ya guardado y avisa a la lista en vivo. Nunca lanza. */
@@ -118,6 +120,22 @@ export class SriSubmissionService {
       );
     } catch (e: any) {
       this.logger.warn(`publishAuthorized falló: ${e?.message}`);
+    }
+  }
+
+  /**
+   * Puntos al autorizar: factura (01) suma, nota de crédito (04) resta.
+   * Idempotente. Nunca rompe la autorización: si falla, solo se registra el error.
+   */
+  private async applyPoints(companyId: string, id: string) {
+    try {
+      await this.ds.transaction(async (m) => {
+        const d = await m.findOne(SriDocument, { where: { id, companyId } });
+        if (!d || d.statusCode !== ST.AUTHORIZED) return;
+        await this.points.handleAuthorized(m, d);
+      });
+    } catch (e: any) {
+      this.logger.error(`Puntos no aplicados al documento ${id}: ${e?.message}`, e?.stack);
     }
   }
 
@@ -201,6 +219,7 @@ export class SriSubmissionService {
         );
         await this.notify(companyId, doc.id);
         if (doc.documentTypeCode === '04') await this.stock.returnCreditNote(companyId, doc.id);
+        await this.applyPoints(companyId, doc.id);
         await this.publishAuthorized(companyId, doc.id); // NUEVO
         this.logger.log(`Documento ${doc.id} AUTORIZADO (${a.number})`);
         return { id: doc.id, statusCode: ST.AUTHORIZED, authorizationNumber: a.number };
