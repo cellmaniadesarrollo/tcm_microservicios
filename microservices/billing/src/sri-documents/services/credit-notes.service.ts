@@ -13,6 +13,8 @@ import { VatRatesService } from './vat-rates.service';
 
 const EPS = 0.0000005;
 
+import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
+
 @Injectable()
 export class CreditNotesService {
   constructor(
@@ -24,7 +26,7 @@ export class CreditNotesService {
     private readonly stock: StockClientService,
   ) {}
 
-  async create(companyId: string, _userId: string, dto: CreateCreditNoteDto) {
+  async create(companyId: string, userId: string, dto: CreateCreditNoteDto) {
     // idempotencia
     const prev = await this.ds.getRepository(SriDocument).findOne({
       where: { companyId, clientRequestId: dto.clientRequestId },
@@ -136,6 +138,7 @@ export class CreditNotesService {
 
       const doc = await m.save(SriDocument, {
         companyId,
+        ...(await creatorFields(m, userId)),
         issuerId: inv.issuerId,
         signatureId,
         branchId: inv.branchId,
