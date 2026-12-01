@@ -18,6 +18,8 @@ import { VatRatesService } from './vat-rates.service'; // CAMBIO
 
 const money = (cents: number) => (cents / 100).toFixed(2);
 
+import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
+
 @Injectable()
 export class SriDocumentsService {
   private readonly logger = new Logger(SriDocumentsService.name);
@@ -121,6 +123,7 @@ export class SriDocumentsService {
 
         const doc = await m.save(SriDocument, {
           companyId,
+          ...(await creatorFields(m, userId)),
           issuerId: r.issuer.id,
           signatureId: r.signatureId,
           branchId: dto.branchId,

@@ -17,6 +17,8 @@ const TOPIC_RECEIPT_CREATED = 'ms.billing.receipt.created';
 const toCents = (n: number) => Math.round(n * 100 + Number.EPSILON);
 const money = (cents: number) => (cents / 100).toFixed(2);
 
+import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
+
 @Injectable()
 export class ReceiptsService {
   constructor(
@@ -42,6 +44,12 @@ export class ReceiptsService {
         createdAt: r.createdAt,
         total: r.total,
         statusCode: r.statusCode,
+        createdByName: r.createdByName,
+        relatedReceiptId: r.relatedReceiptId,
+        subtotal: r.subtotal,
+        totalDiscount: r.totalDiscount,
+        vatValue: r.vatValue,
+        lines: r.lines,
       });
     } catch { /* nunca debe romper la venta */ }
   }
@@ -172,6 +180,7 @@ export class ReceiptsService {
 
         const receipt = (await m.save(Receipt, {
           companyId,
+          ...(await creatorFields(m, userId)),
           branchId: dto.branchId,
           orderId: null,
           kind: 'RECIBO',
@@ -238,7 +247,8 @@ export class ReceiptsService {
   async list(companyId: string) {
     const items = await this.ds.getRepository(Receipt).find({
       where: { companyId },
-      order: { createdAt: 'DESC' },
+      relations: { lines: true },
+      order: { createdAt: 'DESC', lines: { position: 'ASC' } },
       take: 100,
     });
     return {
@@ -367,6 +377,7 @@ export class ReceiptsService {
 
         const ret = (await m.save(Receipt, {
           companyId,
+          ...(await creatorFields(m, userId)),
           branchId: orig.branchId,
           orderId: orig.orderId,
           kind: 'RETORNO',

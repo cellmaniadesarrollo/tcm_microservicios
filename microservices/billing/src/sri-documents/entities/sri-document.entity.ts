@@ -86,6 +86,9 @@ export class SriDocument {
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt!: Date;
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt!: Date;
+    /** Usuario que creó el documento. El nombre es una copia de ese momento. */
+  @Column({ name: 'created_by_id', type: 'uuid', nullable: true }) createdById!: string | null;
+  @Column({ name: 'created_by_name', type: 'varchar', length: 150, nullable: true }) createdByName!: string | null;
 
   /** NONE | ISSUED (descontado) | RETURNED (devuelto) */
   @Column({ name: 'stock_state', type: 'varchar', length: 10, default: 'NONE' }) stockState!: string;
