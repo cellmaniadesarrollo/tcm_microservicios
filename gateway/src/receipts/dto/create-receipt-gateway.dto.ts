@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNotEmpty, IsNumber,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNotEmpty, IsNumber,
   IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
@@ -39,4 +39,7 @@ export class CreateReceiptGatewayDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500)
   @ValidateNested({ each: true }) @Type(() => ReceiptLineGatewayDto)
   lines!: ReceiptLineGatewayDto[];
+
+  /** Imprimir automáticamente al crear el recibo. */
+  @IsOptional() @IsBoolean() autoPrint?: boolean;
 }

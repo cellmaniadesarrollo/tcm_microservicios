@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { Auth } from '../common/auth/decorators/auth.decorator';
 import { User } from '../common/auth/decorators/user.decorator';
 import { CreateReceiptGatewayDto } from './dto/create-receipt-gateway.dto';
+import { CreateReturnGatewayDto } from './dto/create-return-gateway.dto';
 import { ReceiptsService } from './receipts.service';
 
 @Controller('sales/receipts')
@@ -21,5 +22,20 @@ export class ReceiptsController {
   @Post()
   create(@Body() dto: CreateReceiptGatewayDto, @User() user: any) {
     return this.service.create(dto, this.ctx(user));
+  }
+
+  @Post('returns')
+  createReturn(@Body() dto: CreateReturnGatewayDto, @User() user: any) {
+    return this.service.createReturn(dto, this.ctx(user));
+  }
+
+  @Get(':id')
+  findOne(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+    return this.service.findOne(id, this.ctx(user));
+  }
+
+  @Post(':id/print')
+  print(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+    return this.service.print(id, this.ctx(user));
   }
 }

@@ -22,9 +22,9 @@ export const MAIL_PURPOSE_META = {
     },
     BILLING: {
         label: 'Facturación',
-        description: 'Emails de facturación (reservado)',
+        description: 'Facturas y notas de crédito electrónicas enviadas al comprador',
         emptyHint: 'Sin conexión propia. Se usará la conexión General si existe.',
-        enabled: false, // ponlo en true cuando se implemente
+        enabled: true,
     },
 } as const;
 

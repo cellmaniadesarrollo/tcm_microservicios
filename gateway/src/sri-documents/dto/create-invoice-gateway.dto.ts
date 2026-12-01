@@ -1,10 +1,13 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber,
   IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
 export class InvoiceLineGatewayDto {
+  @IsOptional() @IsUUID() productId?: string;
+  @IsOptional() @IsUUID() lotId?: string;
+  @IsOptional() @IsUUID() unitId?: string;
   @IsString() @IsNotEmpty() @MaxLength(25) mainCode!: string;
   @IsString() @IsNotEmpty() @MaxLength(300) description!: string;
 
@@ -31,6 +34,10 @@ export class CreateInvoiceGatewayDto {
   @IsUUID('4', { message: 'La sucursal no es válida' })
   branchId!: string;
 
+  @IsOptional()
+  @IsUUID('4', { message: 'El punto de emisión no es válido' })
+  emissionPointId?: string;
+
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'La fecha debe ser YYYY-MM-DD' })
   issueDate!: string;
 
@@ -53,4 +60,7 @@ export class CreateInvoiceGatewayDto {
   payments!: InvoicePaymentGatewayDto[];
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) tip?: number;
+
+  /** Imprimir automáticamente al autorizarse. */
+  @IsOptional() @IsBoolean() autoPrint?: boolean;
 }

@@ -1,10 +1,13 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
+import { BroadcastService } from '../../broadcast/service/broadcast.service';
 import { SriDocument } from '../../sri-documents/entities/sri-document.entity';
 import { SriEnvironment } from '../../sri-catalogs/entities/sri-environment.entity';
 import { SRI_BUCKET, sriXmlKey } from '../helpers/xml-storage.helper';
 import { SriClientService, SriMessage } from './sri-client.service';
+import { StockClientService } from './stock-client.service';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
 
 const ST = {
   RECEIVED: 'RECIBIDO',
@@ -24,6 +27,10 @@ const errorFields = (msgs: SriMessage[]) => ({
     : null,
 });
 
+const TOPIC_DOC_AUTHORIZED = 'ms.billing.document.authorized';
+const fmtNumber = (series: string, sequence: string) =>
+  `${series.slice(0, 3)}-${series.slice(3, 6)}-${sequence}`;
+
 @Injectable()
 export class SriSubmissionService {
   private readonly logger = new Logger(SriSubmissionService.name);
@@ -32,7 +39,87 @@ export class SriSubmissionService {
     private readonly ds: DataSource,
     private readonly s3: AwsS3Service,
     private readonly sri: SriClientService,
+    private readonly stock: StockClientService,
+    private readonly broadcast: BroadcastService,
+    private readonly kafka: KafkaProducerService,
   ) {}
+
+  /** Relee el documento ya guardado y avisa a la lista en vivo. Nunca lanza. */
+  private async notify(companyId: string, id: string) {
+    try {
+      const d = await this.ds.getRepository(SriDocument).findOne({ where: { id, companyId } });
+      if (!d) return;
+      await this.broadcast.publishInvoiceUpdated({
+        company_id: d.companyId,
+        id: d.id,
+        documentTypeCode: d.documentTypeCode,
+        series: d.series,
+        sequence: d.sequence,
+        buyerName: d.buyerName,
+        buyerIdNumber: d.buyerIdNumber,
+        issueDate: d.issueDate,
+        createdAt: d.createdAt,
+        total: d.total,
+        statusCode: d.statusCode,
+        lastErrorMessage: d.lastErrorMessage ?? null,
+      });
+    } catch (e: any) {
+      this.logger.warn(`notify falló: ${e?.message}`);
+    }
+  }
+
+  /** Arma el payload del evento a partir del documento. */
+  private toEvent(d: SriDocument, modified: SriDocument | null) {
+    return {
+      id: d.id,
+      documentId: d.id,
+      companyId: d.companyId,
+      kind: d.documentTypeCode === '01' ? 'FACTURA' : 'NOTA_CREDITO',
+      number: fmtNumber(d.series, d.sequence),
+      accessKey: d.accessKey,
+      authorizationNumber: d.authorizationNumber,
+      authorizedAt: d.authorizedAt,
+      issueDate: d.issueDate,
+      buyerIdNumber: d.buyerIdNumber,
+      buyerName: d.buyerName,
+      buyerEmail: d.buyerEmail,
+      total: d.total,
+      reason: d.reason,
+      modified: modified
+        ? { number: fmtNumber(modified.series, modified.sequence), issueDate: modified.issueDate }
+        : null,
+      xml: d.xmlAuthorized,
+      autoPrint: d.autoPrint ?? false,
+    };
+  }
+
+  /** Publica el evento de documento autorizado (factura/NC). Nunca lanza. */
+  private async publishAuthorized(companyId: string, id: string) {
+    try {
+      const repo = this.ds.getRepository(SriDocument);
+      const d = await repo.findOne({ where: { id, companyId } });
+      if (!d || !['01', '04'].includes(d.documentTypeCode)) return;
+
+      let inv: SriDocument | null = null;
+      if (d.documentTypeCode === '04' && d.modifiedDocumentId) {
+        inv = await repo.findOne({ where: { id: d.modifiedDocumentId, companyId } });
+      }
+
+      const event: any = this.toEvent(d, inv);
+      // La NC lleva su factura completa para que el dispatcher la envíe primero si falta.
+      if (inv && inv.statusCode === ST.AUTHORIZED) event.invoice = this.toEvent(inv, null);
+
+      await this.kafka.emit(
+        TOPIC_DOC_AUTHORIZED,
+        'billing.document.authorized',
+        event,
+        d.id,
+        `doc-authorized-${d.id}`,
+      );
+    } catch (e: any) {
+      this.logger.warn(`publishAuthorized falló: ${e?.message}`);
+    }
+  }
 
   /** Envía al SRI y consulta la autorización. Se puede repetir sin riesgo. */
   async send(companyId: string, documentId: string) {
@@ -70,6 +157,7 @@ export class SriSubmissionService {
           { id: doc.id, companyId },
           { statusCode: ST.RETURNED, ...errorFields(rec.messages) },
         );
+        await this.notify(companyId, doc.id);
         this.logger.warn(`Documento ${doc.id} DEVUELTO: ${JSON.stringify(rec.messages)}`);
         return { id: doc.id, statusCode: ST.RETURNED, messages: rec.messages };
       }
@@ -77,6 +165,7 @@ export class SriSubmissionService {
         { id: doc.id, companyId },
         { statusCode: ST.RECEIVED, lastErrorCode: null, lastErrorMessage: null },
       );
+      await this.notify(companyId, doc.id);
     }
 
     // 2) Autorización: hasta 4 consultas, 2 s entre cada una
@@ -110,6 +199,9 @@ export class SriSubmissionService {
             nextRetryAt: null,
           },
         );
+        await this.notify(companyId, doc.id);
+        if (doc.documentTypeCode === '04') await this.stock.returnCreditNote(companyId, doc.id);
+        await this.publishAuthorized(companyId, doc.id); // NUEVO
         this.logger.log(`Documento ${doc.id} AUTORIZADO (${a.number})`);
         return { id: doc.id, statusCode: ST.AUTHORIZED, authorizationNumber: a.number };
       }
@@ -118,12 +210,17 @@ export class SriSubmissionService {
         { id: doc.id, companyId },
         { statusCode: ST.NOT_AUTHORIZED, ...errorFields(a.messages) },
       );
+      if (doc.documentTypeCode === '04')
+        await repo.update({ id: doc.id, companyId }, { stockState: 'NONE' });
+      await this.stock.giveBack(companyId, doc.id);
+      await this.notify(companyId, doc.id);
       this.logger.warn(`Documento ${doc.id} NO AUTORIZADO: ${JSON.stringify(a.messages)}`);
       return { id: doc.id, statusCode: ST.NOT_AUTHORIZED, messages: a.messages };
     }
 
     // Sigue en procesamiento: PPR; se reintenta con el mismo endpoint
     await repo.update({ id: doc.id, companyId }, { statusCode: ST.PENDING });
+    await this.notify(companyId, doc.id);
     return { id: doc.id, statusCode: ST.PENDING, pending: true };
   }
 }

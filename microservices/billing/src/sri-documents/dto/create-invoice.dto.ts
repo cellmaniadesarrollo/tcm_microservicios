@@ -5,6 +5,9 @@ export class InvoiceLineDto {
   unitPrice!: number;      // SIN IVA
   discountId?: string;
   vatRateCode!: string;    // código del catálogo sri_vat_rate
+  productId?: string;
+  lotId?: string;
+  unitId?: string;
 }
 
 export class InvoicePaymentDto {
@@ -17,6 +20,7 @@ export class InvoicePaymentDto {
 export class CreateInvoiceDto {
   clientRequestId!: string;
   branchId!: string;
+  emissionPointId?: string; // opcional: si no llega, se usa el punto por defecto de la sucursal
   issueDate!: string;      // YYYY-MM-DD
   orderId?: string;        // opcional, para conectar ventas después
 
@@ -29,4 +33,5 @@ export class CreateInvoiceDto {
   lines!: InvoiceLineDto[];
   payments!: InvoicePaymentDto[];
   tip?: number;
+  autoPrint?: boolean;     // imprimir al autorizarse
 }

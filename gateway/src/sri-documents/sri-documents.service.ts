@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { BillingServiceClient } from '../common/microservices/billing-service-client';
 import { CreateInvoiceGatewayDto } from './dto/create-invoice-gateway.dto';
+import { CorrectInvoiceGatewayDto } from './dto/correct-invoice-gateway.dto';
+import { CreateCreditNoteGatewayDto } from './dto/create-credit-note-gateway.dto';
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
 
@@ -24,6 +26,14 @@ export class SriDocumentsService {
     return this.billing.send('list_invoices', { user });
   }
 
+  findOne(id: string, user: UserCtx) {
+    return this.billing.send('get_sri_invoice', { id, user });
+  }
+
+  correct(id: string, dto: CorrectInvoiceGatewayDto, user: UserCtx) {
+    return this.billing.send('correct_sri_invoice', { id, dto, user });
+  }
+
   previewXml(documentId: string, user: UserCtx) {
     return this.billing.send('preview_document_xml', { documentId, user });
   }
@@ -34,5 +44,17 @@ export class SriDocumentsService {
 
   sendDocument(documentId: string, user: UserCtx) {
     return this.billing.send('send_document', { documentId, user });
+  }
+
+  createCreditNote(dto: CreateCreditNoteGatewayDto, user: UserCtx) {
+    return this.billing.send('create_credit_note', { dto, user });
+  }
+
+  retryDocument(documentId: string, user: UserCtx) {
+    return this.billing.send('retry_document', { documentId, user });
+  }
+
+  printDocument(documentId: string, user: UserCtx) {
+    return this.billing.send('print_document', { documentId, user });
   }
 }

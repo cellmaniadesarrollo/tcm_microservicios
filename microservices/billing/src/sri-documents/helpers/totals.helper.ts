@@ -11,6 +11,9 @@ export interface LineInput {
   vatRateCode: string;
   vatPercentage: number;
   vatKind: VatKind;
+  productId?: string;
+  lotId?: string;
+  unitId?: string;
 }
 
 export interface LineResult {
@@ -26,6 +29,9 @@ export interface LineResult {
   vatPercentage: string;
   vatBase: string;
   vatAmount: string;
+  productId: string | null;
+  lotId: string | null;
+  unitId: string | null;
 }
 
 export interface TotalsResult {
@@ -61,12 +67,15 @@ export function calculateTotals(
     if (l.quantity <= 0) throw new BadRequestException(`Línea ${i + 1}: cantidad inválida.`);
     if (l.unitPrice < 0) throw new BadRequestException(`Línea ${i + 1}: precio inválido.`);
 
+    const grossExact = l.quantity * l.unitPrice * 100; // centavos sin redondear
     const gross = toCents(l.quantity * l.unitPrice);
     const disc = toCents(l.discount ?? 0);
     if (disc > gross) throw new BadRequestException(`Línea ${i + 1}: el descuento supera el valor.`);
 
     const base = gross - disc;
-    const tax = l.vatKind === 'VAT' ? roundHalfUp((base * l.vatPercentage) / 100) : 0;
+    const baseExact = Math.max(grossExact - disc, 0);
+    // IVA sobre la base SIN redondear; se redondea una sola vez por línea.
+    const tax = l.vatKind === 'VAT' ? roundHalfUp((baseExact * l.vatPercentage) / 100) : 0;
 
     discount += disc;
     vat += tax;
@@ -88,6 +97,9 @@ export function calculateTotals(
       vatPercentage: l.vatPercentage.toFixed(2),
       vatBase: fmt(base),
       vatAmount: fmt(tax),
+      productId: l.productId ?? null,
+      lotId: l.lotId ?? null,
+      unitId: l.unitId ?? null,
     };
   });
 
