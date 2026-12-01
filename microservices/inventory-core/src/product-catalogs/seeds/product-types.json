@@ -1,7 +1,21 @@
 [
-  { "kind": "PART",      "code": "BAT", "name": "BATERIA" },
-  { "kind": "PART",      "code": "PAN", "name": "PANTALLA" },
-  { "kind": "PART",      "code": "FLX", "name": "FLEX DE CARGA" },
-  { "kind": "ACCESSORY", "code": "EST", "name": "ESTUCHE" },
-  { "kind": "DEVICE",    "code": "CEL", "name": "CELULAR" }
+  { "kind": "TOOL", "code": "HST", "name": "HERRAMIENTA SERVICIO TECNICO" },
+  { "kind": "SUPPLY", "code": "IST", "name": "INSUMO SERVICIO TECNICO" },
+  { "kind": "GAME", "code": "JUE", "name": "JUEGO" },
+  { "kind": "PART", "code": "PAN", "name": "PANTALLA" },
+  { "kind": "DEVICE", "code": "EQU", "name": "EQUIPO" },
+  { "kind": "SUPPLY", "code": "IOF", "name": "INSUMOS DE OFICINA" },
+  { "kind": "CUSTOM", "code": "PER", "name": "PERSONALIZADO" },
+  { "kind": "PART", "code": "COM", "name": "COMPONENTE" },
+  { "kind": "TOY", "code": "JUG", "name": "JUGUETE" },
+  { "kind": "ACCESSORY", "code": "ACC", "name": "ACCESORIO" },
+  { "kind": "PART", "code": "PLA", "name": "PLACA" },
+  { "kind": "PART", "code": "REP", "name": "REPUESTO" },
+  { "kind": "SUPPLY", "code": "ISC", "name": "INSUMO SERVICIO AL CLIENTE" },
+  { "kind": "PART", "code": "PEB", "name": "PLACA ECHO BYPASS" },
+  { "kind": "PART", "code": "PEF", "name": "PANTALLA ECHO FLEX" },
+  { "kind": "PART", "code": "PLI", "name": "PANTALLA LINEA" },
+  { "kind": "PART", "code": "PQP", "name": "PANTALLA QUEMADO POLARIZADO" },
+  { "kind": "PART", "code": "PCN", "name": "PANTALLA CON NEGRITO" },
+  { "kind": "PART", "code": "IPS", "name": "IPS" }
 ]

@@ -1,6 +1,18 @@
 [
-  { "code": "ORIGINAL",  "name": "ORIGINAL",   "isSystem": false },
-  { "code": "OEM",       "name": "OEM",        "isSystem": false },
-  { "code": "AAA",       "name": "AAA",        "isSystem": false },
-  { "code": "RECOVERED", "name": "RECUPERADA", "isSystem": true }
+  { "code": "INCELL", "name": "INCELL", "isSystem": false },
+  { "code": "GENERICO", "name": "GENERICO", "isSystem": false },
+  { "code": "OLED", "name": "OLED", "isSystem": false },
+  { "code": "COPIA", "name": "COPIA", "isSystem": false },
+  { "code": "OLED_ORIGINAL", "name": "OLED - ORIGINAL", "isSystem": false },
+  { "code": "BUENA", "name": "BUENA", "isSystem": false },
+  { "code": "AAA", "name": "AAA", "isSystem": false },
+  { "code": "AMOLED", "name": "AMOLED", "isSystem": false },
+  { "code": "ORIGINAL_CELL", "name": "ORIGINAL CELL", "isSystem": false },
+  { "code": "ECONOMICO", "name": "ECONOMICO", "isSystem": false },
+  { "code": "ORIGINAL_EQUIPO", "name": "ORIGINAL EQUIPO", "isSystem": false },
+  { "code": "ORIGINAL", "name": "ORIGINAL", "isSystem": false },
+  { "code": "GENERICO_TILDE", "name": "GENÉRICO", "isSystem": false },
+  { "code": "OPEN_BOX", "name": "OPEN BOX", "isSystem": false },
+  { "code": "REFORZADO_ANTI_GOLPE", "name": "REFORZADO ANTI GOLPE", "isSystem": false },
+  { "code": "REFURBISHED", "name": "REFURBISHED", "isSystem": false }
 ]

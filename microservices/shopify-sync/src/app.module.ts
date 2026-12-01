@@ -1,13 +1,49 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { HealthModule } from './health/health.module';
+import { KafkaModule } from './kafka/kafka.module';
+import { ProductsReplicaModule } from './products-replica/products-replica.module';
+import { LotsReplicaModule } from './lots-replica/lots-replica.module';
+import { CompaniesModule } from './companies/companies.module';
+import { ScheduleModule } from '@nestjs/schedule';
+//import { KafkaModule } from './kafka/kafka.module';
+import { ShopifyCredentialsModule } from './shopify-credentials/shopify-credentials.module';
+import { ShopifyClientModule } from './shopify-client/shopify-client.module';
+import { ShopifyProductsModule } from './shopify-products/shopify-products.module';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        type: 'postgres',
+        host: config.get<string>('DB_HOST'),
+        port: Number(config.get<number>('DB_PORT', 5432)),
+        username: config.get<string>('DB_USER'),
+        password: config.get<string>('DB_PASSWORD'),
+        database: config.get<string>('DB_NAME'),
+        autoLoadEntities: true,
+        synchronize: true,
+      }),
+    }),
 
     // 1. Módulos de infraestructura y bases fundacionales PRIMERO
     HealthModule,
+    KafkaModule,
+
+    // 2. Módulos de dominio de sincronización con Shopify (a crear)
+    ScheduleModule.forRoot(),
+    CompaniesModule,
+    ProductsReplicaModule,
+    ProductsReplicaModule,
+    LotsReplicaModule,
+    ShopifyCredentialsModule,
+    ShopifyClientModule,
+    ShopifyProductsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
