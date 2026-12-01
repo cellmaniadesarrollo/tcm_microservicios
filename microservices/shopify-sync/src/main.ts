@@ -18,7 +18,7 @@ async function bootstrap() {
       transport: Transport.RMQ,
       options: {
         urls: [process.env.RABBIT_URL || 'amqp://rabbitmq:5672'],
-        queue: process.env.SHOPIFY_RMQ_QUEUE || 'shopify_sync_queue',
+        queue: 'shopify_sync_queue',
         queueOptions: { durable: true },
         persistent: true,
       },
