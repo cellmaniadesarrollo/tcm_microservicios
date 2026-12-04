@@ -371,7 +371,7 @@ export class OrdersController {
       closureObservation: formData.closureObservation || undefined,
       billing: formData.billingId
         ? {
-          id: Number(formData.billingId),
+          id: formData.billingId,
           name: formData.billingName || '',
           idNumber: formData.billingIdNumber || '',
         }
