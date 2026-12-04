@@ -1,17 +1,18 @@
-import { IsInt, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class BillingSnapshotDto {
-    @IsOptional()
-    @IsInt()
-    id?: number;
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  id?: string;
 
-    @IsOptional()
-    @IsString()
-    @MaxLength(150)
-    name?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  name?: string;
 
-    @IsOptional()
-    @IsString()
-    @MaxLength(20)
-    idNumber?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  idNumber?: string;
 }
