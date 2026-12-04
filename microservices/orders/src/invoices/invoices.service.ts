@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { BroadcastService } from '../broadcast/broadcast.service';
@@ -13,6 +13,7 @@ import { InvoiceIssuedEventDto } from './dto/invoice-status-event.dto';
 import { extractDecimal } from './utils/decimal.util';
 import { OrderInvoiceBatch } from './entities/order-invoice-batch.entity';
 import { SaleConfirmedEventDto } from './dto/invoice-status-event.dto';
+import { RpcException } from '@nestjs/microservices';
 
 export interface InvoiceDetailLine {
     movement_id?: string;
@@ -69,6 +70,15 @@ export class InvoicesService {
         details: InvoiceDetailLine[],
         billing: BillingSnapshotDto,
     ): Promise<OrderInvoice> {
+
+        if (!billing?.id) {
+        throw new RpcException(
+            new BadRequestException(
+            'Se requiere el ID del cliente de facturación (billing.id) para emitir la factura',
+            ),
+        );
+        }
+
         const invoice = this.orderInvoiceRepo.create({
             order_id: orderId,
             company_id: companyId,
