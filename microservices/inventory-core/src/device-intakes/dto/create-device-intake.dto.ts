@@ -1,6 +1,7 @@
+// device-intakes/dto/create-device-intake.dto.ts
 import { Type } from 'class-transformer';
 import {
-    ArrayNotEmpty, IsArray, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
+    ArrayNotEmpty, IsArray, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 import { ComponentCondition, ImeiStatus, IntakeMode } from '../enums/device-intake.enums';
 import { IntakeSupplierData } from '../helpers/intake-supplier.mapper';
@@ -9,7 +10,11 @@ export class IntakeComponentDto {
     @IsUUID() productNameId!: string;
     @IsEnum(ComponentCondition) condition!: ComponentCondition;
     @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) value!: number;
-    @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) percentage?: number;
+    /**
+     * Porcentaje (0-100) o GB según `measureUnit` del catálogo.
+     * El tope de 100 se valida en el servicio, porque depende del componente.
+     */
+    @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) percentage?: number;
     @IsOptional() @IsString() @MaxLength(200) note?: string;
     @IsOptional() @IsString() @MaxLength(300) photoKey?: string;
 }

@@ -1,3 +1,4 @@
+// device-intakes/services/device-intakes.service.ts
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { createHash, randomUUID } from 'crypto';
@@ -22,6 +23,13 @@ import { IntakeSupplierService } from './intake-supplier.service';
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const conflict = (m: string) => new RpcException(new ConflictException(m));
 
+/** Lote creado por el ingreso para una pieza; el frontend lo usa para asignarla a una orden. */
+export interface CreatedIntakeItem {
+    productNameId: string;
+    productId: string;
+    lotId: string;
+}
+
 @Injectable()
 export class DeviceIntakesService {
     constructor(
@@ -32,7 +40,7 @@ export class DeviceIntakesService {
         private readonly outbox: OutboxService,
         private readonly audit: AuditLogService,
         private readonly mainBranch: MainBranchService,
-        private readonly s3: AwsS3Service, // NUEVO
+        private readonly s3: AwsS3Service,
     ) { }
 
     async create(
@@ -50,7 +58,21 @@ export class DeviceIntakesService {
         });
         if (prev) {
             if (prev.requestHash !== hash) throw conflict('Ese clientRequestId ya se usó con datos distintos');
-            return { ok: true, intakeId: prev.id, replayed: true };
+            const prevItems = await this.dataSource.manager.find(DeviceIntakeItem, {
+                where: { intakeId: prev.id },
+            });
+            return {
+                ok: true,
+                intakeId: prev.id,
+                replayed: true,
+                items: prevItems
+                    .filter((i) => i.lotId)
+                    .map((i) => ({
+                        productNameId: i.productNameId,
+                        productId: i.productId,
+                        lotId: i.lotId,
+                    })) as CreatedIntakeItem[],
+            };
         }
 
         // ── Catálogo ──
@@ -66,11 +88,19 @@ export class DeviceIntakesService {
         });
         const good = parts.filter((p) => p.c.condition === ComponentCondition.GOOD);
 
-        // NUEVO: fotos obligatorias y pertenencia a la empresa
+        // Fotos obligatorias y pertenencia a la empresa
         const photoPrefix = `device-intakes/${companyId}/`;
         for (const { c, cat } of parts) {
             if (cat.requiresPhoto && !c.photoKey) throw bad('Una de las partes requiere foto');
             if (c.photoKey && !c.photoKey.startsWith(photoPrefix)) throw bad('Foto inválida');
+        }
+
+        // NUEVO: el tope de 100 solo aplica a los componentes que miden en porcentaje.
+        // Los que miden en GB (memoria: 64, 128, 256...) no tienen ese tope.
+        for (const { c, cat } of parts) {
+            if (c.percentage != null && cat.measureUnit !== 'GB' && c.percentage > 100) {
+                throw bad('El porcentaje no puede ser mayor a 100');
+            }
         }
 
         // Entran a stock solo en modo PARTES: buenos, con valor y que registran stock
@@ -94,6 +124,7 @@ export class DeviceIntakesService {
         const enteredCents = dto.mode === IntakeMode.FULL
             ? Math.round(dto.totalValue! * 100)
             : stockable.reduce((s, p) => s + Math.round(p.c.value * 100), 0);
+
         // ── Proveedor: se busca o crea fuera de la transacción ──
         const supplierId = await this.intakeSuppliers.resolve(companyId, purchase.supplier);
 
@@ -124,6 +155,7 @@ export class DeviceIntakesService {
 
         let outboxIds: string[] = [];
         let intakeId = '';
+        let createdItems: CreatedIntakeItem[] = [];
 
         try {
             await this.dataSource.transaction(async (em) => {
@@ -173,7 +205,7 @@ export class DeviceIntakesService {
                         unitCost: dto.totalValue!,
                         percentage: undefined as number | undefined,
                         serial: purchase.imei as string | undefined,
-                        photoKey: undefined as string | undefined, // NUEVO
+                        photoKey: undefined as string | undefined,
                     }]
                     : stockable.map((p) => ({
                         lineRef: randomUUID(),
@@ -184,7 +216,7 @@ export class DeviceIntakesService {
                         unitCost: p.c.value,
                         percentage: p.c.percentage as number | undefined,
                         serial: undefined as string | undefined,
-                        photoKey: p.c.photoKey as string | undefined, // NUEVO
+                        photoKey: p.c.photoKey as string | undefined,
                     }));
 
                 const received = entries.length
@@ -221,8 +253,14 @@ export class DeviceIntakesService {
                         productId: r.productId,
                         lotId: r.lotId,
                         stockUnitId: r.unitId ?? null,
-                        photoKey: e.photoKey ?? null, // NUEVO
+                        photoKey: e.photoKey ?? null,
                     };
+                });
+
+                // NUEVO: lotes creados, para que el frontend asigne cada pieza a una orden
+                createdItems = entries.map((e) => {
+                    const r = byRef.get(e.lineRef)!;
+                    return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
                 });
 
                 // Malos, y buenos sin stock (marco, bandeja SIM, o partes en modo FULL): solo se registran
@@ -237,7 +275,7 @@ export class DeviceIntakesService {
                             value: '0',
                             percentage: p.c.percentage != null ? p.c.percentage.toFixed(2) : null,
                             note: p.c.note ?? null,
-                            photoKey: p.c.photoKey ?? null, // NUEVO
+                            photoKey: p.c.photoKey ?? null,
                         }),
                     );
                 await em.insert(DeviceIntakeItem, items as any[]);
@@ -270,7 +308,7 @@ export class DeviceIntakesService {
         }
 
         void this.outbox.dispatchNow(outboxIds);
-        return { ok: true, intakeId, replayed: false };
+        return { ok: true, intakeId, replayed: false, items: createdItems };
     }
 
     async getByOrder(companyId: string, orderId: number) {
@@ -308,8 +346,9 @@ export class DeviceIntakesService {
             .addSelect('n.name', 'label')
             .addSelect('c.hasValue', 'hasValue')
             .addSelect('c.hasPercentage', 'hasPercentage')
+            .addSelect('c.measureUnit', 'measureUnit') // NUEVO
             .addSelect('c.registersStock', 'registersStock')
-            .addSelect('c.requiresPhoto', 'requiresPhoto') // NUEVO
+            .addSelect('c.requiresPhoto', 'requiresPhoto')
             .where('c.companyId = :companyId AND c.isActive = true', { companyId })
             .orderBy('c.sortOrder', 'ASC')
             .addOrderBy('n.name', 'ASC')
@@ -319,7 +358,7 @@ export class DeviceIntakesService {
         );
     }
 
-    // NUEVO: sube una foto a S3 y devuelve su clave
+    // Sube una foto a S3 y devuelve su clave
     async uploadPhoto(
         companyId: string,
         file: { buffer: string; originalname: string; mimetype: string },

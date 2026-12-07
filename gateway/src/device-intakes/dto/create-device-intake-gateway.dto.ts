@@ -1,14 +1,15 @@
 import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty, IsArray, IsDefined, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID,
-  Max, MaxLength, Min, ValidateNested,
+  MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
 export class IntakeComponentGatewayDto {
   @IsUUID() productNameId!: string;
   @IsEnum(['GOOD', 'BAD']) condition!: 'GOOD' | 'BAD';
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) value!: number;
-  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) percentage?: number;
+  // Porcentaje (0-100) o GB según el componente. El tope de 100 lo valida inventory-core.
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) percentage?: number;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsOptional() @IsString() @MaxLength(300) photoKey?: string;
 }
