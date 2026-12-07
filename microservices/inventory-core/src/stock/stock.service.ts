@@ -158,22 +158,30 @@ export class StockService {
         const unitsByLine = this.validateInboundLines(lines);
         await this.assertSerialsAreFree(em, companyId, lines, unitsByLine);
 
-        // 2. Correlativo de lotes por empresa (mismo patrón que los productos)
+        // 2. Correlativo de lotes por producto (dentro de cada empresa).
+        // El bloqueo sigue siendo por empresa: simple y sin riesgo de deadlock
+        // cuando un ingreso trae varios productos.
         await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`lots_code:${companyId}`]);
-        const row = await em
+        const productIds = [...new Set(lines.map((l) => l.productId))];
+        const rows = await em
             .createQueryBuilder(Lot, 'l')
-            .select('COALESCE(MAX(l.code), 0) + 1', 'next')
+            .select('l.productId', 'productId')
+            .addSelect('MAX(l.code)', 'max')
             .where('l.companyId = :companyId', { companyId })
-            .getRawOne<{ next: string | number }>();
-        let nextCode = Number(row?.next ?? 1);
+            .andWhere('l.productId IN (:...productIds)', { productIds })
+            .groupBy('l.productId')
+            .getRawMany<{ productId: string; max: string | number }>();
+        const lastCode = new Map<string, number>(
+            rows.map((r) => [r.productId.toLowerCase(), Number(r.max)]),
+        );
 
         // 3. Lotes
-        const created: CreatedLot[] = lines.map((line) => ({
-            lineRef: line.lineRef,
-            lotId: randomUUID(),
-            code: nextCode++,
-            productId: line.productId,
-        }));
+        const created: CreatedLot[] = lines.map((line) => {
+            const key = line.productId.toLowerCase();
+            const code = (lastCode.get(key) ?? 0) + 1;
+            lastCode.set(key, code); // dos líneas del mismo producto => consecutivos
+            return { lineRef: line.lineRef, lotId: randomUUID(), code, productId: line.productId };
+        });
 
         await em.insert(
             Lot,
@@ -258,6 +266,7 @@ export class StockService {
             }
             throw error;
         }
+
         // Un LOT_UPSERTED por lote, en la misma transacción. El poller del outbox lo despacha tras el commit.
         const snaps = await buildLotSnapshots(em, created.map((c) => c.lotId));
         await this.outbox.enqueue(em, snaps.map((s) => ({
