@@ -214,6 +214,10 @@ export class OrdersGatewayService implements OnModuleInit {
         return this.send('close_order', { dto, files, user }, LONG_MS);
     }
 
+    emitOrderInvoice(orderId: number, user: any) {
+        return this.send('emit_order_invoice', { orderId, user }, LONG_MS);
+    }
+
     getPaymentCatalogs() {
         return this.send('get_payment_catalogs');
     }

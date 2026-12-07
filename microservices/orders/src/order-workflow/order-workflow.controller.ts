@@ -194,6 +194,19 @@ export class OrderWorkflowController {
     );
   }
 
+  @MessagePattern({ cmd: 'emit_order_invoice' })
+  async emitOrderInvoice(
+    @Payload() data: {
+      orderId: number;
+      user: { userId: string; companyId: string; branchId: string };
+    },
+  ) {
+    if (!data.orderId || !data.user) {
+      throw new RpcException('Payload incompleto: falta orderId o user');
+    }
+    return this.orderWorkflowService.emitInvoiceForClosedOrder(data.orderId, data.user);
+  }
+
   @MessagePattern({ cmd: 'get_payment_catalogs' })
   async getPaymentCatalogs() {
     const [types, methods] = await Promise.all([

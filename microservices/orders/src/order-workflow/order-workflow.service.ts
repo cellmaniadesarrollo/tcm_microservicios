@@ -63,6 +63,7 @@ import { OrderPriority } from '../catalogs/entities/order-priority.entity';
 import { OrderTotalsService } from './order-totals/order-totals.service';
 import { orderFingerprint } from './order-fingerprint';
 import { PartRequestArrivalService } from '../order-part-request/part-request-arrival.service';
+import { InvoiceEmissionStatus } from '../invoices/entities/order-invoice.entity';
 export type ListOrdersOptions = {
   /** true = solo "mis órdenes" (filtradas por el usuario logueado). */
   mine?: boolean;
@@ -891,8 +892,12 @@ export class OrderWorkflowService {
 
     // ==================== QUERY 4: resumen de solicitudes de repuesto ====================
     const dataWithParts = await this.appendPartRequestsSummary(mappedData, ids);
-
-    const withTotals = await this.orderTotalsService.appendTotals(dataWithParts);
+    const invMap = await this.invoicesService.getInvoiceSummaryByOrderIds(ids);
+    const withInvoice = dataWithParts.map((o) => ({
+      ...o,
+      invoice_status: invMap.get(o.id)?.status ?? null,
+    }));
+    const withTotals = await this.orderTotalsService.appendTotals(withInvoice);
     return { data: withTotals, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
@@ -1049,6 +1054,31 @@ export class OrderWorkflowService {
       // ──────────────────────────────────────────────────────────────────────
       (order as any).spares = spares;
       (order as any).requiresAutomaticInvoice = spares.length > 0 && spares.every(s => s.is_billable_in_repair_orders === true);
+
+      const invoice = (await this.invoicesService.getInvoiceSummaryByOrderIds([order.id])).get(order.id);
+      const d = order.delivery;
+      const hasDiscountOrSurcharge =
+        Number(d?.discount_total ?? 0) > 0 || Number(d?.priority_surcharge_amount ?? 0) > 0;
+
+      (order as any).invoice = invoice
+        ? {
+            id: invoice.id,
+            status: invoice.status,
+            number: invoice.legacy_invoice_number ?? null,
+            error_message: invoice.error_message ?? null,
+            createdAt: invoice.createdAt,
+          }
+        : null;
+
+      (order as any).invoiceActions = {
+        hasInvoice: !!invoice,
+        canResend: invoice?.status === InvoiceEmissionStatus.ERROR,
+        canEmit:
+          !!d && !invoice &&
+          (order as any).requiresAutomaticInvoice === true &&
+          !hasDiscountOrSurcharge && !!d.billing_id,
+      };
+
       // ─── CARGA MANUAL DE ATTACHMENTS ──────────────────────────────────────
       const whereConditions: any[] = [
         { entity_type: AttachmentEntityType.ORDER, entity_id: order.id, is_active: true },
@@ -1949,6 +1979,50 @@ export class OrderWorkflowService {
       console.log(`⏭️ Orden ${dto.orderId}: NO se dispara emisión automática de factura (revisar log de validación arriba)`);
     }
     return result.delivery;
+  }
+
+  async emitInvoiceForClosedOrder(
+    orderId: number,
+    user: { userId: string; companyId: string; branchId: string },
+  ) {
+    const order = await this.orderRepo.findOne({
+      where: { id: orderId, company_id: user.companyId },
+      relations: ['delivery'],
+    });
+    if (!order) throw new RpcException(new NotFoundException('Orden no encontrada'));
+
+    const d = order.delivery;
+    if (!d) throw new RpcException(new BadRequestException('La orden aún no está cerrada'));
+
+    const existing = (await this.invoicesService.getInvoiceSummaryByOrderIds([orderId])).get(orderId);
+    if (existing) {
+      if (existing.status === InvoiceEmissionStatus.ERROR) {
+        return this.invoicesService.resendInvoice(existing.id, user);
+      }
+      throw new RpcException(new BadRequestException('La orden ya tiene una factura'));
+    }
+
+    const spares = await this.spareAssignmentRepository.find({
+      where: { order_id: orderId, status: SpareAssignmentStatus.ACTIVE },
+    });
+    if (!spares.length || spares.some((s) => !s.is_billable_in_repair_orders)) {
+      throw new RpcException(new BadRequestException('La orden no tiene repuestos, o alguno no es facturable'));
+    }
+    if (Number(d.discount_total ?? 0) > 0 || Number(d.priority_surcharge_amount ?? 0) > 0) {
+      throw new RpcException(new BadRequestException('La orden tiene descuento o recargo: debe facturarse manualmente'));
+    }
+    if (!d.billing_id) {
+      throw new RpcException(new BadRequestException('La orden se cerró sin datos de facturación'));
+    }
+
+    const details = await this.invoicesService.buildInvoiceDetails(this.orderRepo.manager, orderId, spares);
+
+    return this.invoicesService.requestInvoiceEmission(
+      orderId, user.companyId, user.branchId, user.userId,
+      d.payment_method_id ?? null,
+      details,
+      { id: d.billing_id, name: d.billing_name ?? '', idNumber: d.billing_id_number ?? '' },
+    );
   }
 
   async getPaymentTypes(): Promise<{ id: number; name: string }[]> {

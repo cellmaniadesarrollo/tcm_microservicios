@@ -385,6 +385,12 @@ export class OrdersController {
     );
   }
 
+  @Post(':orderId/invoice/emit')
+  @Groups('FACTURACION')
+  async emitInvoice(@Param('orderId', ParseIntPipe) orderId: number, @User() user: any) {
+    return this.ordersGatewayService.emitOrderInvoice(orderId, toUserPayload(user));
+  }
+
   @Get('payment-catalogs')
   async getPaymentCatalogs() {
     return this.ordersGatewayService.getPaymentCatalogs();
