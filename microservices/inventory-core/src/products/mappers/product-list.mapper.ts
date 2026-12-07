@@ -47,6 +47,7 @@ export function mapProductListItems(rows: Product[], extras: ProductListExtras) 
             models: productLinks.map((l) => ({ id: l.model.models_id, name: l.model.models_name })),
             usages: mapUsages(usagesByProduct.get(p.id) ?? []),
             ...mapProductDefaults(p),
+            installationPrice: p.installationPrice ?? null,
             status: p.status,
             imageUrl: extras.imageUrls.get(p.id) ?? null,
             createdAt: p.createdAt,

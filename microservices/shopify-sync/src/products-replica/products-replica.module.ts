@@ -5,10 +5,11 @@ import { ProductReplica } from './entities/product-replica.entity';
 import { ProductsReplicaService } from './products-replica.service';
 import { ProductsSyncService } from './products-sync.service';
 import { ProductsEventsListener } from './products-events.listener';
+import { ProductImageReplica } from './entities/product-image-replica.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ProductReplica]),
+    TypeOrmModule.forFeature([ProductReplica, ProductImageReplica]),
     ClientsModule.register([
       {
         name: 'INVENTORY_SYNC',

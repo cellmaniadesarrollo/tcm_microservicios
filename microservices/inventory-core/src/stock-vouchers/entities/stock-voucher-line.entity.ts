@@ -41,6 +41,9 @@ export class StockVoucherLine {
     @Column({ name: 'sale_price', type: 'numeric', precision: 12, scale: 2 })
     salePrice!: string;
 
+    @Column({ name: 'installation_price', type: 'numeric', precision: 12, scale: 2, nullable: true })
+    installationPrice?: string | null;
+
     @Column({ name: 'billable_in_sales', default: false })
     billableInSales!: boolean;
 

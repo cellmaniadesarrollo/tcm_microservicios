@@ -1,3 +1,14 @@
+export interface ProductImageSnapshot {
+    id: string;
+    fileKey: string;      // KEY de S3, nunca URL firmada
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sortOrder: number;
+    isPrimary: boolean;
+    createdAt: string;    // ISO, ms
+}
+
 export interface ProductSnapshot {
     id: string;
     companyId: string;
@@ -25,6 +36,7 @@ export interface ProductSnapshot {
         billableInRepairOrders: boolean;
         warrantyDays: number;
     };
+    images: ProductImageSnapshot[];
     createdAt: string;
     updatedAt: string;
 }

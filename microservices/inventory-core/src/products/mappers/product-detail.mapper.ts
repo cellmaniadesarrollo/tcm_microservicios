@@ -128,6 +128,7 @@ export function mapProductDetail(data: ProductDetailData) {
         })),
         usages: mapUsages(p.usages),
         ...mapProductDefaults(p),
+        installationPrice: p.installationPrice ?? null,
         status: p.status,
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,

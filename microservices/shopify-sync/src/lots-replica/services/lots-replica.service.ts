@@ -12,12 +12,14 @@ export interface LotSnapshot {
 }
 
 const CHUNK = 500;
-const UPDATE_COLUMNS = [
-    'company_id', 'product_id', 'code', 'origin_type', 'quantity_received', 'sale_price',
-    'warranty_days', 'has_tax', 'price_includes_tax', 'billable_in_sales',
-    'billable_in_repair_orders', 'created_at',
-];
 
+const INSERT_COLUMNS = [
+    'id', 'company_id', 'product_id', 'code', 'origin_type', 'quantity_received', 'sale_price',
+    'warranty_days', 'has_tax', 'price_includes_tax', 'billable_in_sales',
+    'billable_in_repair_orders', 'created_at', 'synced_at',
+] as const;
+
+const UPDATE_COLUMNS = INSERT_COLUMNS.filter((c) => c !== 'id');
 @Injectable()
 export class LotsReplicaService {
     private readonly logger = new Logger(LotsReplicaService.name);
@@ -37,18 +39,45 @@ export class LotsReplicaService {
         const list = [...byId.values()];
         if (!list.length) return 0;
 
-        const setClause = [...UPDATE_COLUMNS.map((c) => `"${c}" = EXCLUDED."${c}"`), `"synced_at" = now()`].join(', ');
+        const colsSql = INSERT_COLUMNS.map((c) => `"${c}"`).join(', ');
+        const setClause = UPDATE_COLUMNS.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
+        const colCount = INSERT_COLUMNS.length;
 
         for (let i = 0; i < list.length; i += CHUNK) {
-            const rows = list.slice(i, i + CHUNK).map((s) => ({
-                id: s.id, companyId: s.companyId, productId: s.productId, code: s.code,
-                originType: s.originType, quantityReceived: s.quantityReceived, salePrice: s.salePrice,
-                warrantyDays: s.warrantyDays, hasTax: s.hasTax, priceIncludesTax: s.priceIncludesTax,
-                billableInSales: s.billableInSales, billableInRepairOrders: s.billableInRepairOrders,
-                createdAt: new Date(s.createdAt),
-            }));
-            await this.repo.createQueryBuilder().insert().into(LotReplica).values(rows)
-                .onConflict(`("id") DO UPDATE SET ${setClause}`).execute();
+            const batch = list.slice(i, i + CHUNK);
+            const now = new Date();
+            const params: unknown[] = [];
+            const valueTuples: string[] = [];
+
+            batch.forEach((s, rowIdx) => {
+                const base = rowIdx * colCount;
+                valueTuples.push(
+                    `(${Array.from({ length: colCount }, (_, j) => `$${base + j + 1}`).join(', ')})`,
+                );
+                params.push(
+                    s.id,
+                    s.companyId,
+                    s.productId,
+                    s.code,
+                    s.originType,
+                    s.quantityReceived,
+                    s.salePrice,
+                    s.warrantyDays,
+                    s.hasTax,
+                    s.priceIncludesTax,
+                    s.billableInSales,
+                    s.billableInRepairOrders,
+                    new Date(s.createdAt),
+                    now,
+                );
+            });
+
+            await this.repo.query(
+                `INSERT INTO "lots_replica" (${colsSql})
+             VALUES ${valueTuples.join(', ')}
+             ON CONFLICT ("id") DO UPDATE SET ${setClause}`,
+                params,
+            );
         }
         return list.length;
     }
@@ -58,4 +87,4 @@ export class LotsReplicaService {
             .select('MAX(l.created_at)', 'max').getRawOne<{ max: Date | null }>();
         return row?.max ?? null;
     }
-}
+} 

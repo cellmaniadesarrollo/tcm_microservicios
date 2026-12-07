@@ -23,7 +23,11 @@ export class ProductsController {
         new BadRequestException('Payload incompleto: falta dto, user.companyId o user.userId'),
       );
     }
-
+    console.log('[MS] payload recibido:', {
+      hasDto: Boolean(data?.dto),
+      user: data?.user,
+      filesCount: Array.isArray(data?.files) ? data.files.length : 0,
+    });
     try {
       return await this.productsService.create(
         data.dto,
