@@ -11,11 +11,11 @@ import { LotOriginType } from '../enums/stock.enums';
  * Un lote confirmado no se edita con CRUD: las banderas solo cambian con una operación
  * explícita de "regularizar" (con auditoría).
  *
- * code -> correlativo por empresa; es lo que codifica el QR de la etiqueta.
+ * code -> correlativo por (empresa, producto); es lo que codifica el QR de la etiqueta.
  * Los montos son SIN impuesto de compra. La tarifa de venta la decide facturación.
  */
 @Entity('lots')
-@Index('uq_lots_company_code', ['companyId', 'code'], { unique: true })
+@Index('uq_lots_company_product_code', ['companyId', 'productId', 'code'], { unique: true })
 @Index('idx_lots_company_product', ['companyId', 'productId'])
 @Index('idx_lots_origin', ['originType', 'originId'])
 // Facturable en órdenes exige facturable en ventas
