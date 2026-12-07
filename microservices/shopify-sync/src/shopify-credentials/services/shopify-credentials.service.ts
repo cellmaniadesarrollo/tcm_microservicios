@@ -64,7 +64,6 @@ export class ShopifyCredentialsService {
     }
 
     /** Vista segura: NUNCA devuelve secretos */
-    /** Vista segura: NUNCA devuelve secretos. Sin credenciales NO es error. */
     async getPublic(companyId: string, environment: ShopifyEnvironment) {
         const entity = await this.findOrNull(companyId, environment);
 
@@ -92,9 +91,22 @@ export class ShopifyCredentialsService {
     // ───────── Uso interno entre módulos (excepciones normales) ─────────
 
     /**
-     * Solo para otros módulos (cliente GraphQL, webhooks HTTP).
-     * Lanza excepciones HTTP normales, NO RpcException, porque
-     * quien la llama puede ser un webhook HTTP y no un handler RPC.
+         * Lista todas las credenciales registradas (devuelve solo companyId y environment).
+         * Utilizado para tareas de inicialización o depuración global.
+         */
+    async listAll() {
+        return this.repo.find({
+            select: {
+                companyId: true,
+                environment: true
+            }
+        });
+    }
+
+    /**
+     * - Solo para otros módulos (cliente GraphQL, webhooks HTTP).
+     * - Lanza excepciones HTTP normales, NO RpcException, porque
+     * - quien la llama puede ser un webhook HTTP y no un handler RPC.
      */
     async getDecrypted(
         companyId: string,

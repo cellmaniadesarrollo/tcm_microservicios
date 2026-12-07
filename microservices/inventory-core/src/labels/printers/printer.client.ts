@@ -45,9 +45,11 @@ export class PrinterClient {
                     signal: ctrl.signal,
                 });
             } else {
-                // La Zebra solo acepta GET con token
+                // La Zebra solo acepta GET con token. imagen=true => el servidor arma la etiqueta como imagen
+                // (el legacy llama directo al servidor sin esta bandera y sigue por el flujo anterior).
                 const params = new URLSearchParams({
                     ...Object.fromEntries(Object.entries(label).map(([k, v]) => [k, String(v)])),
+                    imagen: 'true',
                     key: this.required('LABEL_ZEBRA_KEY'),
                 });
                 res = await fetch(`${this.required('LABEL_ZEBRA_URL')}/api/printtikets?${params}`, {

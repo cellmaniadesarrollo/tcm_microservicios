@@ -139,6 +139,7 @@ export class ReceiptSearchQuery {
             .addSelect('qu.name', 'qualityName')
             .addSelect('p.warrantyDays', 'warrantyDays')
             .addSelect('p.basePrice', 'basePrice')
+            .addSelect('p.installationPrice', 'installationPrice')
             .addSelect('p.hasTax', 'hasTax')
             .addSelect('p.priceIncludesTax', 'priceIncludesTax')
             .addSelect('p.billableInSales', 'billableInSales')

@@ -109,7 +109,7 @@ export class LabelsService {
                     bottomText1: `${sku} - ${lot.code}`,
                     qrText: `S:${sku},BT:${lot.code},F:${date},P:${initial},B:true,U:${userById.get(lot.createdById) ?? ''},FA:${billable}`,
                     price: Number(lot.salePrice),
-                    iva: lot.priceIncludesTax,
+                    iva: !lot.priceIncludesTax,
                     f: billable,
                 };
                 return [lot.id, label] as [string, LabelBase];

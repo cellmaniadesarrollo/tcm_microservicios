@@ -1,10 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { ProductReplica } from './entities/product-replica.entity';
 import { ProductSnapshot } from './types/product-snapshot';
+import { ProductImageReplica } from './entities/product-image-replica.entity';
 
-const CHUNK = 500; // 22 columnas × 500 filas = 11 000 parámetros < 65 535
+const CHUNK = 500;
+const IMAGE_CHUNK = 1000; // 9 columnas × 1000 = 9 000 parámetros
 
 // Columnas (en orden exacto de inserción)
 const INSERT_COLUMNS = [
@@ -42,6 +44,8 @@ export class ProductsReplicaService {
     constructor(
         @InjectRepository(ProductReplica)
         private readonly repo: Repository<ProductReplica>,
+        @InjectRepository(ProductImageReplica)
+        private readonly imagesRepo: Repository<ProductImageReplica>,
     ) { }
 
     /**
@@ -51,7 +55,6 @@ export class ProductsReplicaService {
      * Devuelve cuántas filas distintas se procesaron.
      */
     async upsertMany(items: ProductSnapshot[]): Promise<number> {
-        // Postgres falla si el mismo id aparece dos veces en un mismo INSERT ... ON CONFLICT: se deduplica
         const byId = new Map<string, ProductSnapshot>();
         for (const it of items ?? []) {
             if (!it?.id || !it.companyId || !it.updatedAt || !it.sku) {
@@ -73,55 +76,115 @@ export class ProductsReplicaService {
         const setClause = UPDATE_COLUMNS.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
         const colCount = INSERT_COLUMNS.length;
 
-        for (let i = 0; i < list.length; i += CHUNK) {
-            const batch = list.slice(i, i + CHUNK);
-            const now = new Date();
-            const params: unknown[] = [];
-            const valueTuples: string[] = [];
+        return this.repo.manager.transaction(async (em) => {
+            const appliedIds = new Set<string>();
 
-            batch.forEach((s, rowIdx) => {
-                const base = rowIdx * colCount;
-                const placeholders = Array.from({ length: colCount }, (_, j) => `$${base + j + 1}`);
-                valueTuples.push(`(${placeholders.join(', ')})`);
+            for (let i = 0; i < list.length; i += CHUNK) {
+                const batch = list.slice(i, i + CHUNK);
+                const now = new Date();
+                const params: unknown[] = [];
+                const valueTuples: string[] = [];
 
-                params.push(
-                    s.id,
-                    s.companyId,
-                    s.code,
-                    s.sku,
-                    s.upc ?? null,
-                    s.name,
-                    s.description ?? null,
-                    s.kind,
-                    s.trackingMode,
-                    s.productTypeId,
-                    s.productTypeCode,
-                    s.productTypeName,
-                    s.colorId ?? null,
-                    s.colorName ?? null,
-                    s.qualityId ?? null,
-                    s.qualityName ?? null,
-                    s.modelIds ?? [],
-                    s.status,
-                    s.defaults ?? {},
-                    new Date(s.createdAt),
-                    new Date(s.updatedAt),
-                    now,
-                );
-            });
+                batch.forEach((s, rowIdx) => {
+                    const base = rowIdx * colCount;
+                    const placeholders = Array.from({ length: colCount }, (_, j) => `$${base + j + 1}`);
+                    valueTuples.push(`(${placeholders.join(', ')})`);
 
-            const sql = `
+                    params.push(
+                        s.id,
+                        s.companyId,
+                        s.code,
+                        s.sku,
+                        s.upc ?? null,
+                        s.name,
+                        s.description ?? null,
+                        s.kind,
+                        s.trackingMode,
+                        s.productTypeId,
+                        s.productTypeCode,
+                        s.productTypeName,
+                        s.colorId ?? null,
+                        s.colorName ?? null,
+                        s.qualityId ?? null,
+                        s.qualityName ?? null,
+                        s.modelIds ?? [],
+                        s.status,
+                        s.defaults ?? {},
+                        new Date(s.createdAt),
+                        new Date(s.updatedAt),
+                        now,
+                    );
+                });
+
+                // RETURNING solo devuelve las filas realmente insertadas/actualizadas (las que pasaron el guard)
+                const sql = `
                 INSERT INTO "products_replica" (${colsSql})
                 VALUES ${valueTuples.join(', ')}
                 ON CONFLICT ("id") DO UPDATE SET
                     ${setClause}
                 WHERE "products_replica"."updated_at" <= EXCLUDED."updated_at"
+                RETURNING "id"
             `;
 
-            await this.repo.query(sql, params);
-        }
+                const rows: Array<{ id: string }> = await em.query(sql, params);
+                for (const r of rows) appliedIds.add(r.id);
+            }
 
-        return list.length;
+            // Imágenes: solo de productos aplicados y solo si el snapshot trae `images`
+            // (undefined = productor viejo, no se toca; [] = sin imágenes, se borran)
+            const withImages = list.filter((s) => appliedIds.has(s.id) && Array.isArray(s.images));
+
+            if (withImages.length) {
+                const ids = withImages.map((s) => s.id);
+                for (let i = 0; i < ids.length; i += CHUNK) {
+                    await em.delete(ProductImageReplica, { productId: In(ids.slice(i, i + CHUNK)) });
+                }
+
+                const imgs = withImages.flatMap((s) =>
+                    s.images!.map((img) => ({ productId: s.id, img })),
+                );
+
+                for (let i = 0; i < imgs.length; i += IMAGE_CHUNK) {
+                    const batch = imgs.slice(i, i + IMAGE_CHUNK);
+                    const params: unknown[] = [];
+                    const tuples: string[] = [];
+
+                    batch.forEach(({ productId, img }, rowIdx) => {
+                        const base = rowIdx * 9;
+                        tuples.push(`(${Array.from({ length: 9 }, (_, j) => `$${base + j + 1}`).join(', ')})`);
+                        params.push(
+                            img.id,
+                            productId,
+                            img.fileKey,
+                            img.fileName,
+                            img.mimeType,
+                            img.sizeBytes,
+                            img.sortOrder,
+                            img.isPrimary,
+                            new Date(img.createdAt),
+                        );
+                    });
+
+                    await em.query(
+                        `INSERT INTO "product_images_replica"
+                        ("id","product_id","file_key","file_name","mime_type","size_bytes","sort_order","is_primary","created_at")
+                     VALUES ${tuples.join(', ')}
+                     ON CONFLICT ("id") DO UPDATE SET
+                        "product_id" = EXCLUDED."product_id",
+                        "file_key" = EXCLUDED."file_key",
+                        "file_name" = EXCLUDED."file_name",
+                        "mime_type" = EXCLUDED."mime_type",
+                        "size_bytes" = EXCLUDED."size_bytes",
+                        "sort_order" = EXCLUDED."sort_order",
+                        "is_primary" = EXCLUDED."is_primary",
+                        "created_at" = EXCLUDED."created_at"`,
+                        params,
+                    );
+                }
+            }
+
+            return appliedIds.size;
+        });
     }
 
     /** Mayor updated_at guardado, o null si la tabla está vacía (es lo que dispara el sync completo). */

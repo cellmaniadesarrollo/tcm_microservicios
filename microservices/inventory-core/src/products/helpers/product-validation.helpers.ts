@@ -27,6 +27,13 @@ export function assertValidDto(dto: any): void {
         }
     }
 
+    if (isSet(dto.installationPrice)) {
+        const installPrice = Number(dto.installationPrice);
+        if (!Number.isFinite(installPrice) || installPrice < 0 || installPrice > MAX_PRICE) {
+            throw bad('El precio de instalación debe ser un número mayor o igual a 0');
+        }
+    }
+
     for (const key of ['hasTax', 'priceIncludesTax', 'billableInSales', 'billableInRepairOrders'] as const) {
         if (isSet(dto[key]) && typeof dto[key] !== 'boolean') {
             throw bad(`${key} debe ser verdadero o falso`);

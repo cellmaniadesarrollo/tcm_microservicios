@@ -33,6 +33,9 @@ import { SupplierProductCode } from './entities/supplier-product-code.entity';
 import { parseAccessKey } from '../sri/helpers/access-key.helper';
 import { PrinterType } from '../labels/types/labels.types';
 import { LabelsService } from '../labels/services/labels.service';
+import { OutboxService } from '../outbox/services/outbox.service';
+import { ReceiptInstallationPriceService } from './services/receipt-installation-price.service';
+import { ReceiptShopifyService } from './services/receipt-shopify.service';
 /** Zona horaria del negocio: la fecha por defecto debe ser la local, no la UTC del servidor. */
 const BUSINESS_TZ = 'America/Guayaquil';
 
@@ -120,6 +123,8 @@ export interface CreateReceiptInput {
         priceIncludesTax?: boolean;
         billableInSales?: boolean;
         billableInRepairOrders?: boolean;
+        installationPrice?: number | null;
+        publishToShopify?: boolean;
         units?: Array<{ serials: string[] }>;
     }>;
     payments?: Array<{ amount: number; paidAt: string; method: PaymentMethod; reference?: string; note?: string }>;
@@ -218,7 +223,10 @@ export class ReceiptsService {
         private readonly audit: AuditLogService,
         private readonly s3: AwsS3Service,
         private readonly sri: SriClientService,
-        private readonly labels: LabelsService
+        private readonly labels: LabelsService,
+        private readonly outbox: OutboxService,
+        private readonly installation: ReceiptInstallationPriceService,
+        private readonly shopify: ReceiptShopifyService,
     ) { }
 
     /**
@@ -277,6 +285,8 @@ export class ReceiptsService {
         // 1. Validación barata antes de tocar S3 o la base
         const input = this.normalizeInput(receiptDto as CreateReceiptInput);
         this.assertLabelRequest(labelRequest, input.lines);
+        // No entra a normalizeInput: es una solicitud externa, no parte del ingreso
+        const shopifyIds = this.shopify.collectProductIds((receiptDto as CreateReceiptInput).lines);
         const { clientRequestId, ...content } = input;
         const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex');
 
@@ -307,7 +317,7 @@ export class ReceiptsService {
             await Promise.all(proofs.map((p) => this.s3.deleteObject(p.key)));
             if (sourceXml) await this.s3.deleteObject(sourceXml.key);
         };
-
+        let outboxIds: string[] = [];
         try {
             const result = await this.dataSource.transaction(async (em) => {
                 await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`receipt_req:${companyId}:${clientRequestId}`]);
@@ -525,7 +535,7 @@ export class ReceiptsService {
                         })),
                     );
                 }
-
+                outboxIds = await this.installation.apply(em, companyId, userId, input.lines);
                 await this.audit.log(em, {
                     companyId, entity: Receipt, entityId: receiptId,
                     action: AuditAction.CREATED, userId,
@@ -538,8 +548,10 @@ export class ReceiptsService {
                 await cleanupAll();
                 return result;                       // un replay nunca imprime
             }
+            void this.outbox.dispatchNow(outboxIds);
             const print = await this.printAfterCreate(companyId, receiptId, labelRequest);
-            return print ? { ...result, print } : result;
+            const shopify = await this.shopify.publishAfterReceipt(companyId, receiptId, shopifyIds);
+            return { ...result, ...(print ? { print } : {}), ...(shopify ? { shopify } : {}) };
         } catch (error: any) {
             await cleanupAll();
 
@@ -828,6 +840,21 @@ export class ReceiptsService {
 
             let salePrice: number | undefined;
             let warrantyDays: number | undefined;
+            let installationPrice: number | null | undefined;
+            if (affectsInventory) {
+                if (l.installationPrice === null) {
+                    installationPrice = null;
+                } else if (l.installationPrice !== undefined) {
+                    const n = l.installationPrice;
+                    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > MAX_SALE_PRICE
+                        || Math.abs(n * 100 - Math.round(n * 100)) > 1e-4) {
+                        throw bad(`${label}: precio de instalación inválido`);
+                    }
+                    installationPrice = n;
+                }
+            } else if (l.installationPrice !== undefined && l.installationPrice !== null) {
+                throw bad(`${label}: una línea sin inventario no lleva precio de instalación`);
+            }
             if (affectsInventory) {
                 if (!UUID_RE.test(String(l.productId))) throw bad(`${label}: producto inválido`);
                 salePrice = Number(l.salePrice);
@@ -871,9 +898,18 @@ export class ReceiptsService {
                 supplierCode,
                 supplierDescription,
                 supplierQuantity,
+                installationPrice,
             };
         });
-
+        const installByProduct = new Map<string, number | null>();
+        lines.forEach((l, i) => {
+            if (l.installationPrice === undefined) return;
+            const prev = installByProduct.get(l.productId!);
+            if (prev !== undefined && prev !== l.installationPrice) {
+                throw bad(`Línea ${i + 1}: el mismo producto tiene otro precio de instalación en este ingreso`);
+            }
+            installByProduct.set(l.productId!, l.installationPrice);
+        });
         if (dto.payments !== undefined && !Array.isArray(dto.payments)) throw bad('Los pagos deben ser una lista');
         if ((dto.payments?.length ?? 0) > 50) throw bad('Un ingreso admite hasta 50 pagos iniciales');
         const payments = (dto.payments ?? []).map((p, i) => {

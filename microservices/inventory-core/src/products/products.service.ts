@@ -28,6 +28,8 @@ import { ProductForReceipt, ReceiptProductItem, SearchProductsForReceiptQuery } 
 import { OutboxService } from '../outbox/services/outbox.service';
 import { PRODUCT_EVENTS, PRODUCT_TOPICS } from '../outbox/constants/outbox-topics';
 import { buildProductSnapshots } from './events/product-snapshot';
+import { enqueueProductUpserted } from './events/enqueue-product-upserted';
+import { normalizeInstallationPrice } from './helpers/installation-price.helper';
 
 // Compatibilidad: otros módulos pueden seguir importando estos tipos desde products.service
 export * from './types/product-list.types';
@@ -46,22 +48,15 @@ export class ProductsService {
     ) { }
 
     /** Un PRODUCT_UPSERTED por producto, con el estado ya guardado. Usar con el `em` de la transacción. */
-    private async enqueueProductUpserted(em: EntityManager, ids: string[]): Promise<string[]> {
-        const snaps = await buildProductSnapshots(em, ids);
-        return this.outbox.enqueue(em, snaps.map((s) => ({
-            companyId: s.companyId,
-            topic: PRODUCT_TOPICS.UPSERTED,
-            eventType: PRODUCT_EVENTS.UPSERTED,
-            key: s.id,
-            payload: s as unknown as Record<string, unknown>,
-        })));
+    private enqueueProductUpserted(em: EntityManager, ids: string[]) {
+        return enqueueProductUpserted(em, this.outbox, ids);
     }
 
     // ───────────────────────── Crear ─────────────────────────
-
     async create(dto: any, companyId: string, userId: string, files: UploadedFilePayload[] = []) {
         assertValidDto(dto);
         assertBillingConsistency(dto.billableInSales ?? false, dto.billableInRepairOrders ?? false);
+        const installationPrice = normalizeInstallationPrice(dto.installationPrice);
 
         // El id se genera antes para que la key de S3 ya incluya el productId
         const productId = randomUUID();
@@ -177,6 +172,7 @@ export class ProductsService {
                             colorId: dto.colorId,
                             qualityId: dto.qualityId,
                             minStock: dto.minStock ?? 0,
+                            installationPrice,
                             // Valores por defecto para nuevos lotes
                             warrantyDays: dto.warrantyDays ?? 0,
                             basePrice: Number(dto.basePrice ?? 0).toFixed(2),
@@ -321,6 +317,9 @@ export class ProductsService {
                 set('upc', dto.upc?.trim() || padCode(product.code));
             }
             if (dto.minStock !== undefined) set('minStock', dto.minStock);
+            if (dto.installationPrice !== undefined) {
+                set('installationPrice', normalizeInstallationPrice(dto.installationPrice));
+            }
 
             // ── Valores por defecto para nuevos lotes ──
             // Editarlos NO afecta lotes ya ingresados (cada lote guarda su propia copia).
