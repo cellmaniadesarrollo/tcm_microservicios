@@ -1733,10 +1733,10 @@ export class OrderWorkflowService {
       }
 
       // ── Bloquear el cierre si corresponde facturar pero falta billingId ──
-      if (shouldEmitInvoice && !dto.billing) {
+      if (shouldEmitInvoice && (!dto.billing || !dto.billing.id)) {
         throw new RpcException(
           new BadRequestException(
-            'Esta orden requiere emisión automática de factura (todos los repuestos son facturables), pero no se proporcionó información de facturación. Registre los datos de facturación del cliente antes de cerrar la orden.',
+            'Esta orden requiere emisión automática de factura, pero no se proporcionó el ID de facturación (billing.id). Registre los datos de facturación del cliente antes de cerrar la orden.',
           ),
         );
       }

@@ -19,6 +19,11 @@ export class SriDocument {
   @Column({ name: 'signature_id', type: 'uuid', nullable: true }) signatureId!: string | null;
   @Column({ name: 'branch_id', type: 'uuid', nullable: true }) branchId!: string | null;
   @Column({ name: 'order_id', type: 'uuid', nullable: true }) orderId!: string | null;
+  @Column({ name: 'customer_id', type: 'int', nullable: true })
+  customerId: number | null;
+
+  @Column({ name: 'driver_id', type: 'uuid', nullable: true })
+  driverId: string | null;
 
   // --- Catálogos SRI ---
   @Column({ name: 'document_type_code', type: 'varchar', length: 2 }) documentTypeCode!: string;

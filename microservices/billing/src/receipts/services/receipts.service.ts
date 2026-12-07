@@ -11,6 +11,7 @@ import { ReceiptLine } from '../entities/receipt-line.entity';
 import { NotFoundException } from '@nestjs/common';
 import { CreateReturnDto } from '../dto/create-return.dto';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
+import { PointsService } from '../../points/services/points.service';
 
 const TOPIC_RECEIPT_CREATED = 'ms.billing.receipt.created';
 
@@ -28,6 +29,7 @@ export class ReceiptsService {
     private readonly stock: StockClientService,
     private readonly broadcast: BroadcastService,
     private readonly kafka: KafkaProducerService,
+    private readonly points: PointsService,
   ) {}
 
   /** Avisa a la lista en vivo. emit() nunca lanza. */
@@ -228,6 +230,35 @@ export class ReceiptsService {
           receipt.stockState = 'ISSUED';
         }
 
+        // PUNTOS: el cliente se resuelve en el servidor por la identificación del comprador
+        // (el front no envía customerId). Un fallo aquí no tumba la venta (savepoint).
+        const customerId = await this.points.resolveCustomerId(
+          m,
+          companyId,
+          dto.buyerIdNumber,
+        );
+        // LOG TEMPORAL (quitar cuando funcione)
+        console.log('PUNTOS recibo customerId:', customerId, 'buyer:', dto.buyerIdNumber, 'company:', companyId);
+
+        if (customerId) {
+          await this.points.awardSafe(m, {
+            companyId,
+            branchId: dto.branchId,
+            customerId,
+            driverId: dto.driverId,
+            documentType: 'RECEIPT',
+            documentId: receipt.id,
+            documentNumber: formatReceiptNumber({
+              kind: receipt.kind,
+              series: receipt.series,
+              sequence: receipt.sequence,
+            }),
+            subtotal: subtotal / 100, // subtotal está en centavos
+            total: subtotal / 100, // el recibo no tiene IVA: subtotal = total
+            createdBy: userId,
+          });
+        }
+
         return { presented: this.present(receipt, false), receipt };
       });
       await this.notify(result.receipt);
@@ -414,6 +445,23 @@ export class ReceiptsService {
           await m.update(Receipt, { id: ret.id }, { stockState: 'RETURNED' });
           ret.stockState = 'RETURNED';
         }
+
+        // PUNTOS: quita los puntos del recibo original, proporcional a lo devuelto.
+        // Es estricto: si falla, se revierte el retorno (no deben quedar puntos sin quitar).
+        await this.points.reverseForDocument(m, {
+          originalType: 'RECEIPT',
+          originalId: orig.id,
+          returnType: 'RETURN',
+          returnId: ret.id,
+          returnNumber: formatReceiptNumber({
+            kind: ret.kind,
+            series: ret.series,
+            sequence: ret.sequence,
+          }),
+          returnedSubtotal: subtotal / 100,
+          returnedTotal: subtotal / 100,
+          createdBy: userId,
+        });
 
         return { presented: this.present(ret, false), ret };
       });

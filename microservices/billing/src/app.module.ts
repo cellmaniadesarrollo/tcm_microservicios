@@ -22,6 +22,7 @@ import { ReceiptsModule } from './receipts/receipts.module';
 import { DiscountsModule } from './discounts/discounts.module';
 import { DocumentsModule } from './documents/documents.module';
 import { ServicesCatalogModule } from './services-catalog/services-catalog.module';
+import { PointsModule } from './points/points.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { ServicesCatalogModule } from './services-catalog/services-catalog.modul
     DiscountsModule,
     DocumentsModule,
     ServicesCatalogModule,
+    PointsModule,
   ],
 })
 export class AppModule { }
