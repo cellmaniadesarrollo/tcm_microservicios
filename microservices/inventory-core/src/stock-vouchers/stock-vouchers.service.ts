@@ -267,6 +267,12 @@ export class StockVouchersService {
         });
         const movedByRef = new Map(moved.map((m) => [m.lineRef, m] as [string, OutboundLineResult]));
 
+        const prods = await em.find(Product, {
+            where: { id: In(moved.map((m) => m.productId)), companyId },
+            select: { id: true, installationPrice: true },
+        });
+        const installById = new Map(prods.map((p) => [p.id, p.installationPrice ?? null] as [string, string | null]));
+
         await em.insert(StockVoucher, {
             id: voucherId,
             companyId,
@@ -295,6 +301,7 @@ export class StockVouchersService {
                 quantity: m.quantity,
                 unitCost: m.unitCost,
                 salePrice: m.salePrice,
+                installationPrice: installById.get(m.productId) ?? null,
                 billableInSales: m.billableInSales,
                 billableInRepairOrders: m.billableInRepairOrders,
                 originLineId: null,
@@ -447,6 +454,7 @@ export class StockVouchersService {
                     quantity: l.quantity,
                     unitCost: ol.unitCost,
                     salePrice: ol.salePrice,
+                    installationPrice: ol.installationPrice ?? null,
                     billableInSales: ol.billableInSales,
                     billableInRepairOrders: ol.billableInRepairOrders,
                     originLineId: ol.id,
@@ -954,7 +962,8 @@ export class StockVouchersService {
             orderId: number;
             lines: Array<{
                 id: string; lineNo: number; productId: string; lotId: string;
-                quantity: number; salePrice: string; billableInRepairOrders: boolean;
+                quantity: number; salePrice: string; installationPrice: string | null;
+                billableInRepairOrders: boolean;
             }>;
         },
     ): Promise<string[]> {
@@ -967,7 +976,10 @@ export class StockVouchersService {
                 relations: { productName: true },
             }),
             em.find(Lot, { where: { id: In(lotIds), companyId: p.companyId }, select: { id: true, code: true } }),
-            em.findOne(StockVoucher, { where: { id: p.voucherId }, select: { id: true, createdAt: true } }),
+            em.findOne(StockVoucher, {
+                where: { id: p.voucherId },
+                select: { id: true, createdAt: true, createdById: true },
+            }),
         ]);
         const productById = new Map(products.map((x) => [x.id, x] as [string, Product]));
         const lotById = new Map(lots.map((x) => [x.id, x] as [string, Lot]));
@@ -994,6 +1006,7 @@ export class StockVouchersService {
                         sku: product.sku,
                         productName: product.productName?.name ?? product.sku,
                         unitPrice: Number(l.salePrice),
+                        installationPrice: l.installationPrice != null ? Number(l.installationPrice) : null,
                         batchNumber: lot.code,
                         isBillableInRepairOrders: l.billableInRepairOrders,
                     },
@@ -1002,6 +1015,7 @@ export class StockVouchersService {
                     origin: INVENTORY_CORE_ORIGIN,
                     voucherId: p.voucherId,
                     voucherCode: p.voucherCode,
+                    createdById: voucher?.createdById ?? null,
                     lineNo: l.lineNo,
                 },
             };

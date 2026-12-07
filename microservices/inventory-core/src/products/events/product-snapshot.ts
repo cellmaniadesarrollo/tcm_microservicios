@@ -1,5 +1,17 @@
 import { EntityManager, In } from 'typeorm';
 import { Product } from '../entities/product.entity';
+import { ProductImage } from '../entities/product-image.entity'; // Asegúrate de ajustar la ruta según corresponda
+
+export interface ProductImageSnapshot {
+    id: string;
+    fileKey: string;      // KEY de S3, nunca URL firmada
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    sortOrder: number;
+    isPrimary: boolean;
+    createdAt: string;    // ISO, ms
+}
 
 export interface ProductSnapshot {
     id: string;
@@ -20,6 +32,7 @@ export interface ProductSnapshot {
     qualityName: string | null;
     modelIds: number[];
     status: boolean;
+    installationPrice: string | null;
     /** Solo informativos: precargan ingresos. Billing decide después si los usa. */
     defaults: {
         basePrice: string;
@@ -29,6 +42,7 @@ export interface ProductSnapshot {
         billableInRepairOrders: boolean;
         warrantyDays: number;
     };
+    images: ProductImageSnapshot[];
     createdAt: string; // ISO, precisión de ms
     updatedAt: string; // ISO, precisión de ms
 }
@@ -51,7 +65,33 @@ export async function buildProductSnapshots(
             compatibleModels: true,
         },
     });
+
     const byId = new Map(products.map((p) => [p.id, p] as [string, Product]));
+
+    // Una sola query para todas las imágenes de los productos de la página (evita N+1)
+    const imageRows = ids.length
+        ? await em.getRepository(ProductImage).find({
+            where: { productId: In(ids) },
+            order: { sortOrder: 'ASC', createdAt: 'ASC', id: 'ASC' },
+        })
+        : [];
+
+    // Agrupamos las imágenes por productId
+    const imagesByProduct = new Map<string, ProductImageSnapshot[]>();
+    for (const img of imageRows) {
+        const list = imagesByProduct.get(img.productId) ?? [];
+        list.push({
+            id: img.id,
+            fileKey: img.fileKey,
+            fileName: img.fileName,
+            mimeType: img.mimeType,
+            sizeBytes: img.sizeBytes,
+            sortOrder: img.sortOrder,
+            isPrimary: img.isPrimary,
+            createdAt: img.createdAt.toISOString(),
+        });
+        imagesByProduct.set(img.productId, list);
+    }
 
     return ids
         .map((id) => byId.get(id))
@@ -75,6 +115,7 @@ export async function buildProductSnapshots(
             qualityName: p.quality?.name ?? null,
             modelIds: (p.compatibleModels ?? []).map((m) => m.modelId).sort((a, b) => a - b),
             status: p.status,
+            installationPrice: p.installationPrice ?? null,
             defaults: {
                 basePrice: p.basePrice,
                 hasTax: p.hasTax,
@@ -83,6 +124,7 @@ export async function buildProductSnapshots(
                 billableInRepairOrders: p.billableInRepairOrders,
                 warrantyDays: p.warrantyDays,
             },
+            images: imagesByProduct.get(p.id) ?? [],
             createdAt: p.createdAt.toISOString(),
             updatedAt: p.updatedAt.toISOString(),
         }));

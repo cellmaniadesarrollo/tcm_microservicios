@@ -42,6 +42,7 @@ import { ProductUsageLink } from './product-usage-link.entity';
 @Index('idx_products_company_name', ['companyId', 'productNameId'])
 // Un equipo completo siempre es serializado
 @Check('chk_products_device_serial', `"kind" <> 'DEVICE' OR "tracking_mode" = 'SERIAL'`)
+@Check('chk_products_installation_price', `"installation_price" IS NULL OR "installation_price" >= 0`)
 export class Product {
     @PrimaryGeneratedColumn('uuid')
     id!: string;
@@ -93,6 +94,9 @@ export class Product {
     @Column({ name: 'min_stock', type: 'int', default: 0 })
     minStock!: number;
 
+    /** Precio de instalación del producto (no del lote). null = no tiene; 0 = gratis. */
+    @Column({ name: 'installation_price', type: 'numeric', precision: 12, scale: 2, nullable: true })
+    installationPrice?: string | null;
     // ───────── Valores por defecto para nuevos lotes ─────────
     // Solo precargan el ingreso. El lote guarda su propia copia (snapshot).
 

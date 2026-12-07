@@ -43,6 +43,7 @@ export interface ReceiptProductItem {
     typeCode: string;
     color: string | null;
     quality: string | null;
+    installationPrice: string | null;
     models: Array<{ id: number; name: string; brand: string }>;
     defaults: {
         warrantyDays: number;

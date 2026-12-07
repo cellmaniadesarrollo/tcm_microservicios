@@ -74,4 +74,15 @@ export class SpareAssignment {
     // Con 'inventory-core', la cancelación y los retornos siguen el flujo del sistema nuevo.
     @Column({ type: 'varchar', length: 30, default: SPARE_ORIGIN.LEGACY })
     origin: string;
+
+    @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+    installation_price: number | null;
+
+    /** Extra "INSTALACION" generado para esta asignación. */
+    @Column({ type: 'int', nullable: true })
+    extra_service_id: number | null;
+
+    /** Quien hizo la salida (para created_by_id del extra). */
+    @Column({ type: 'uuid', nullable: true })
+    created_by_id: string | null;
 }

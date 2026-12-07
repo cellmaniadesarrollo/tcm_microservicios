@@ -8,6 +8,9 @@ import { SpareCancellationRequest, SpareCancellationStatus } from './entities/sp
 import { RpcException } from '@nestjs/microservices';
 import { BroadcastService } from '../broadcast/broadcast.service';
 import { UserEmployeeCache } from '../users-employees-events/entities/user_employee_cache.entity';
+import { Order } from '../order-workflow/entities/order.entity';
+import { OrderExtraService } from '../order-extras/entities/order-extra-service.entity';
+import { OrderServiceType } from '../order-extras/entities/order-service-type.entity';
 
 @Injectable()
 export class SpareAssignmentsService {
@@ -56,11 +59,13 @@ export class SpareAssignmentsService {
                     sku: spare.spare?.sku,
                     product_name: spare.spare?.productName,
                     unit_price: spare.spare?.unitPrice,
+                    installation_price: spare.spare?.installationPrice ?? null,
                     batch_number: spare.spare?.batchNumber,
                     is_billable_in_repair_orders: spare.spare?.isBillableInRepairOrders ?? false, // 🆕
                     origin: spare.origin === SPARE_ORIGIN.INVENTORY_CORE ? SPARE_ORIGIN.INVENTORY_CORE : SPARE_ORIGIN.LEGACY,
                     status: (spare.status as SpareAssignmentStatus) ?? SpareAssignmentStatus.ACTIVE,
                     returned_at: spare.returnedAt ?? null,
+                    created_by_id: spare.createdById ?? null,
                     created_at: spare.createdAt,
                     updated_at: spare.updatedAt,
                 });
@@ -75,10 +80,26 @@ export class SpareAssignmentsService {
                 .into(SpareAssignment)
                 .values(entities)
                 .orUpdate(
-                    ['movement_id', 'quantity', 'status', 'returned_at', 'updated_at', 'is_billable_in_repair_orders'],
+                    [
+                        'movement_id',
+                        'quantity',
+                        'status',
+                        'returned_at',
+                        'updated_at',
+                        'is_billable_in_repair_orders',
+                        'installation_price',
+                        'created_by_id',
+                    ],
                     ['id'],
                 )
                 .execute();
+
+            for (const e of entities) {
+                if (e.origin === SPARE_ORIGIN.INVENTORY_CORE && Number(e.installation_price) > 0) {
+                    try { await this.reconcileInstallationExtra(e.id); }
+                    catch (err: any) { console.warn(`⚠️ Extra de instalación ${e.id}:`, err?.message); }
+                }
+            }
 
             total += entities.length;
             console.log(`✅ Chunk guardado: ${total}/${spares.length}`);
@@ -100,10 +121,12 @@ export class SpareAssignmentsService {
             sku: data.spare.sku,
             product_name: data.spare.productName,
             unit_price: data.spare.unitPrice,
+            installation_price: data.spare.installationPrice ?? null,
             batch_number: data.spare.batchNumber,
             is_billable_in_repair_orders: data.spare.isBillableInRepairOrders ?? false,
             origin,
             status: SpareAssignmentStatus.ACTIVE,
+            created_by_id: data.createdById ?? null,
             created_at: data.createdAt ?? data.assignedAt,
             updated_at: data.updatedAt ?? data.assignedAt,
         });
@@ -119,6 +142,7 @@ export class SpareAssignmentsService {
                 .orIgnore()
                 .execute();
             console.log(`✅ Repuesto asignado (inventory-core) → order: ${data.orderId} | sku: ${data.spare.sku} | id: ${data.id}`);
+            await this.reconcileInstallationExtra(String(data.id));
             return;
         }
 
@@ -310,6 +334,11 @@ export class SpareAssignmentsService {
         );
 
         console.log(`✅ Solicitud ${data.request_id} actualizada → assignment: ${data.assignment_status} | request: ${cancellationStatus}`);
+
+        if (data.assignment_status === 'returned') {
+            const sa = await this.repo.findOne({ where: { movement_id: data.movement_id } });
+            if (sa) await this.reconcileInstallationExtra(sa.id);
+        }
     }
 
     async findCancellationRequestsForSync(fromCache: string | null): Promise<any[]> {
@@ -335,15 +364,15 @@ export class SpareAssignmentsService {
     }
 
     /**
- * Retorno del sistema nuevo. `remainingQuantity` es ABSOLUTA, no un delta:
- * reentregar el mismo evento no cambia el resultado.
- *  - Parcial: baja `quantity` a lo que falta; el status NO cambia (una asignación
- *    en cancellation_requested sigue así).
- *  - Total: status = returned. `quantity` se conserva (como en el legacy).
- *  - Ya returned, o remaining >= quantity actual (evento viejo repetido): se ignora.
- * Si la asignación aún no existe, lanza para que el consumer reintente (assigned y
- * returned van en topics distintos y pueden cruzarse).
- */
+     * Retorno del sistema nuevo. `remainingQuantity` es ABSOLUTA, no un delta:
+     * reentregar el mismo evento no cambia el resultado.
+     *  - Parcial: baja `quantity` a lo que falta; el status NO cambia (una asignación
+     *    en cancellation_requested sigue así).
+     *  - Total: status = returned. `quantity` se conserva (como en el legacy).
+     *  - Ya returned, o remaining >= quantity actual (evento viejo repetido): se ignora.
+     * Si la asignación aún no existe, lanza para que el consumer reintente (assigned y
+     * returned van en topics distintos y pueden cruzarse).
+     */
     private async returnSpareInventoryCore(data: any): Promise<void> {
         const movementId = String(data.movementId);
         const remaining = Number(data.remainingQuantity);
@@ -358,6 +387,7 @@ export class SpareAssignmentsService {
             throw new Error(`Asignación ${movementId} aún no existe en órdenes; se reintentará`);
         }
         if (current.status === SpareAssignmentStatus.RETURNED) {
+            await this.reconcileInstallationExtra(current.id);   // sana un reintento anterior
             console.log(`⏭️ Retorno ignorado (ya returned) → movementId: ${movementId}`);
             return;
         }
@@ -385,5 +415,56 @@ export class SpareAssignmentsService {
         );
 
         console.log(`↩️ Repuesto devuelto (inventory-core) → movementId: ${movementId} | ${isTotal ? 'TOTAL' : `parcial, quedan ${remaining}`}`);
+        await this.reconcileInstallationExtra(current.id, { syncQuantity: !isTotal });
+    }
+
+    private async reconcileInstallationExtra(assignmentId: string, opts: { syncQuantity?: boolean } = {}) {
+        await this.repo.manager.transaction(async (em) => {
+            // el lock serializa reentregas concurrentes: no se crean dos extras
+            const sa = await em.findOne(SpareAssignment, {
+                where: { id: assignmentId, origin: SPARE_ORIGIN.INVENTORY_CORE },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!sa) return;
+
+            const price = sa.installation_price != null ? Number(sa.installation_price) : 0;
+            if (price <= 0) return;
+
+            if (sa.status === SpareAssignmentStatus.RETURNED) {
+                if (sa.extra_service_id != null) await em.softDelete(OrderExtraService, { id: sa.extra_service_id });
+                return;
+            }
+
+            if (sa.extra_service_id != null) {
+                if (opts.syncQuantity) {
+                    await em.update(OrderExtraService, { id: sa.extra_service_id }, {
+                        quantity: sa.quantity,
+                        total_price: Math.round(price * sa.quantity * 100) / 100,
+                    });
+                }
+                return;
+            }
+
+            if (!sa.created_by_id) {
+                console.warn(`⚠️ ${sa.id}: sin created_by_id, no se crea el extra de instalación`);
+                return;
+            }
+            const order = await em.findOne(Order, { where: { id: sa.order_id }, select: { id: true, company_id: true } });
+            const type = await em.findOne(OrderServiceType, { where: { code: 'INSTALACION' } });
+            if (!order || !type) throw new Error(`No se pudo crear el extra de instalación de ${sa.id} (orden o tipo no encontrado)`);
+
+            const extra = await em.save(OrderExtraService, em.create(OrderExtraService, {
+                order_id: sa.order_id,
+                company_id: order.company_id,
+                service_type_id: type.id,
+                description: `Instalación: ${sa.product_name}`,
+                unit_price: price,
+                purchase_price: null,
+                quantity: sa.quantity,
+                total_price: Math.round(price * sa.quantity * 100) / 100,
+                created_by_id: sa.created_by_id,
+            }));
+            await em.update(SpareAssignment, { id: sa.id }, { extra_service_id: extra.id });
+        });
     }
 }

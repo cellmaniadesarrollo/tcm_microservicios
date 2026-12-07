@@ -29,6 +29,7 @@ export function mapReceiptItems(rows: any[], extras: ReceiptItemExtras): Receipt
             typeCode: r.typeCode,
             color: r.colorName ?? null,
             quality: r.qualityName ?? null,
+            installationPrice: r.installationPrice ?? null,
             models: (modelsByProduct.get(r.id) ?? []).map((m) => ({
                 id: m.modelId,
                 name: m.modelName,

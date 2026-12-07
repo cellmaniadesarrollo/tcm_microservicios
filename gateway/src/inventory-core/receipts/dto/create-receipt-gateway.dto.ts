@@ -140,6 +140,18 @@ export class ReceiptLineGatewayDto {
     @Min(0.0001)
     @Max(1000000000)
     supplierQuantity?: number;
+
+    /** Actualiza el producto. No enviar = no cambia; null = quitar. */
+    @IsOptional()
+    @Type(() => Number)
+    @IsNumber({ maxDecimalPlaces: 2 }, { message: 'El precio de instalación debe ser numérico' })
+    @Min(0)
+    @Max(9999999999.99)
+    installationPrice?: number | null;
+
+    @IsOptional()
+    @IsBoolean({ message: 'publishToShopify debe ser verdadero o falso' })
+    publishToShopify?: boolean;
 }
 
 /** Pago hecho al momento de registrar el ingreso. */

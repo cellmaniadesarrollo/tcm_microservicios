@@ -8,6 +8,39 @@ import { ShopifyProductLink } from '../entities/shopify-product-link.entity';
 import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
 
+/**
+ * ShopifyProductsService
+ * ----------------------
+ * Publica productos del ERP en Shopify (Admin API), los despublica y
+ * sincroniza su stock.
+ *
+ * publish():   idempotente. `productSet` crea o actualiza según exista un
+ *              ShopifyProductLink. Sube imágenes (staged uploads), escribe el
+ *              stock en la ubicación configurada, publica en los canales y,
+ *              si el producto estaba en otra ubicación, deja esa en 0.
+ * unpublish(): pasa el producto a DRAFT y lo saca de los canales. No borra.
+ * syncStock(): actualiza solo el stock (sin tocar precio, imágenes, etc.).
+ *
+ * ENTORNO TESTING (empresa e72d7d55-a99f-46d5-999e-21af4c5e4831 / development)
+ * - Ubicación: el stock DEBE ir a "Shop location", la que valida el carrito
+ *   de la landing. No usar "My Custom Location"
+ *   (gid://shopify/Location/85009662023): el stock quedaba ahí y el carrito
+ *   lo veía agotado.
+ * - Canales: "Teamcellmania Test Headless" (obligatorio, es el de la landing)
+ *   y "Online Store" (opcional). `productSet` NO publica en canales por sí
+ *   solo, por eso se usa `publishablePublish`.
+ *
+ * TODO al pulir:
+ * - Mover TEST_LOCATION_ID y TEST_PUBLICATION_IDS a ShopifyCredential
+ *   (`locationId`, `publicationIds`), elegibles desde la pantalla de
+ *   credenciales listando `locations` y `publications`.
+ * - Sin fallback a `locations(first: 1)`: si no hay ubicación configurada,
+ *   lanzar error claro.
+ * - Mapear peso (`inventoryItem.measurement`) si el ERP lo tiene.
+ * - Scopes del token Admin: read_locations, write_inventory,
+ *   read_publications, write_publications, write_products.
+ */
+
 export interface SerializedFile {
     buffer: string; // base64
     originalname: string;
@@ -16,6 +49,15 @@ export interface SerializedFile {
 }
 
 const MAX_IMAGES = 10;
+const VENDOR = 'TeamCellMania';
+const COUNTRY_OF_ORIGIN = 'EC';
+
+// TODO: mover a ShopifyCredential (locationId / publicationIds)
+const TEST_LOCATION_ID = 'gid://shopify/Location/85009629255'; // Shop location
+const TEST_PUBLICATION_IDS = [
+    'gid://shopify/Publication/224846512199', // Teamcellmania Test Headless (landing)
+    'gid://shopify/Publication/224397131847', // Online Store
+];
 
 const PRODUCT_SET = `
 mutation ProductSet($input: ProductSetInput!, $identifier: ProductSetIdentifiers) {
@@ -36,7 +78,26 @@ mutation ProductUpdate($product: ProductUpdateInput!) {
   }
 }`;
 
-const LOCATIONS = `{ locations(first: 1, query: "active:true") { nodes { id name } } }`;
+const PUBLISH = `
+mutation Publish($id: ID!, $input: [PublicationInput!]!) {
+  publishablePublish(id: $id, input: $input) {
+    userErrors { field message }
+  }
+}`;
+
+const UNPUBLISH = `
+mutation Unpublish($id: ID!, $input: [PublicationInput!]!) {
+  publishableUnpublish(id: $id, input: $input) {
+    userErrors { field message }
+  }
+}`;
+
+const SET_QTY = `
+mutation SetQty($input: InventorySetQuantitiesInput!) {
+  inventorySetQuantities(input: $input) {
+    userErrors { field message }
+  }
+}`;
 
 const STAGED_UPLOADS = `
 mutation Staged($input: [StagedUploadInput!]!) {
@@ -100,82 +161,101 @@ export class ShopifyProductsService {
         environment: ShopifyEnvironment,
         files: SerializedFile[] = [],
     ) {
-        try {
-
-
-            const product = await this.products.findOne(companyId, productId);
-            if (!product) {
-                throw new RpcException(new NotFoundException('Producto no encontrado en esta compañía'));
-            }
-            if (!product.status) {
-                throw new RpcException(new BadRequestException('El producto está inactivo en inventario'));
-            }
-            if (files.length > MAX_IMAGES) {
-                throw new RpcException(new BadRequestException(`Máximo ${MAX_IMAGES} imágenes`));
-            }
-
-            const defaults = (product.defaults ?? {}) as any;
-            const price = Number(defaults.basePrice);
-            if (!Number.isFinite(price) || price < 0) {
-                throw new RpcException(new BadRequestException('El producto no tiene precio base válido'));
-            }
-
-            const existing = await this.links.findOne({ where: { companyId, environment, productId } });
-            const locationId = existing?.locationId ?? (await this.getLocationId(companyId, environment));
-            const quantity = await this.stock.getAvailable(companyId, productId);
-            const media = await this.uploadImages(companyId, environment, files);
-
-            const input: Record<string, unknown> = {
-                title: product.name,
-                descriptionHtml: product.description ? `<p>${esc(product.description)}</p>` : '',
-                productType: product.productTypeName,
-                tags: [product.colorName, product.qualityName].filter(Boolean),
-                status: 'ACTIVE',
-                productOptions: [{ name: 'Title', position: 1, values: [{ name: 'Default Title' }] }],
-                variants: [
-                    {
-                        optionValues: [{ optionName: 'Title', name: 'Default Title' }],
-                        sku: product.sku,
-                        barcode: product.upc ?? undefined,
-                        price: price.toFixed(2),
-                        taxable: !!defaults.hasTax,
-                        inventoryItem: { tracked: true },
-                        inventoryQuantities: [{ locationId, name: 'available', quantity }],
-                    },
-                ],
-            };
-            if (media.length) input.files = media;
-
-            const data = await this.gql.request<any>(companyId, environment, PRODUCT_SET, {
-                input,
-                identifier: existing ? { id: existing.shopifyProductId } : undefined,
-            });
-            this.throwUserErrors(data.productSet.userErrors);
-
-            const sp = data.productSet.product;
-            const variant = sp.variants.nodes[0];
-
-            const link = existing ?? this.links.create({ companyId, environment, productId });
-            link.shopifyProductId = sp.id;
-            link.shopifyVariantId = variant.id;
-            link.inventoryItemId = variant.inventoryItem.id;
-            link.locationId = locationId;
-            link.publishStatus = 'PUBLISHED';
-            link.lastSyncedAt = new Date();
-            await this.links.save(link);
-
-            return {
-                productId,
-                shopifyProductId: sp.id,
-                publishStatus: link.publishStatus,
-                stockSent: quantity,
-                priceSent: price.toFixed(2),
-                imagesUploaded: media.length,
-            };
-        } catch (err) {
-            console.log('=== DEBUG PUBLISH MICROSERVICE ===', err);
-            throw err;
+        const product = await this.products.findOne(companyId, productId);
+        if (!product) {
+            throw new RpcException(new NotFoundException('Producto no encontrado en esta compañía'));
         }
+        if (!product.status) {
+            throw new RpcException(new BadRequestException('El producto está inactivo en inventario'));
+        }
+        if (files.length > MAX_IMAGES) {
+            throw new RpcException(new BadRequestException(`Máximo ${MAX_IMAGES} imágenes`));
+        }
+
+        const defaults = (product.defaults ?? {}) as any;
+        const price = Number(defaults.basePrice);
+        if (!Number.isFinite(price) || price < 0) {
+            throw new RpcException(new BadRequestException('El producto no tiene precio base válido'));
+        }
+
+        const existing = await this.links.findOne({ where: { companyId, environment, productId } });
+        const locationId = TEST_LOCATION_ID; // se ignora el locationId guardado para poder corregirlo al republicar
+        const quantity = await this.stock.getAvailable(companyId, productId);
+        const media = await this.uploadImages(companyId, environment, files);
+
+        const input: Record<string, unknown> = {
+            title: product.name,
+            descriptionHtml: product.description ? `<p>${esc(product.description)}</p>` : '',
+            productType: product.productTypeName,
+            vendor: VENDOR,
+            tags: [product.colorName, product.qualityName].filter(Boolean),
+            status: 'ACTIVE',
+            seo: {
+                title: product.name,
+                description: product.description?.slice(0, 160) ?? '',
+            },
+            metafields: [
+                { namespace: 'erp', key: 'product_id', type: 'single_line_text_field', value: productId },
+            ],
+            productOptions: [{ name: 'Title', position: 1, values: [{ name: 'Default Title' }] }],
+            variants: [
+                {
+                    optionValues: [{ optionName: 'Title', name: 'Default Title' }],
+                    sku: product.sku,
+                    barcode: product.upc ?? undefined,
+                    price: price.toFixed(2),
+                    taxable: !!defaults.hasTax,
+                    inventoryPolicy: 'DENY', // no vender sin stock
+                    inventoryItem: {
+                        tracked: true,
+                        requiresShipping: true,
+                        countryCodeOfOrigin: COUNTRY_OF_ORIGIN,
+                    },
+                    inventoryQuantities: [{ locationId, name: 'available', quantity }],
+                },
+            ],
+        };
+        if (media.length) input.files = media;
+
+        const data = await this.gql.request<any>(companyId, environment, PRODUCT_SET, {
+            input,
+            identifier: existing ? { id: existing.shopifyProductId } : undefined,
+        });
+        this.throwUserErrors(data.productSet.userErrors);
+
+        const sp = data.productSet.product;
+        const variant = sp.variants.nodes[0];
+
+        // productSet no publica en canales: se hace aquí
+        const pub = await this.gql.request<any>(companyId, environment, PUBLISH, {
+            id: sp.id,
+            input: TEST_PUBLICATION_IDS.map((publicationId) => ({ publicationId })),
+        });
+        this.throwUserErrors(pub.publishablePublish.userErrors);
+
+        // Si el producto estaba en otra ubicación, se deja en 0 (no es fatal si falla)
+        const oldLocationId = existing?.locationId;
+        if (existing?.inventoryItemId && oldLocationId && oldLocationId !== locationId) {
+            await this.zeroOldLocation(companyId, environment, existing.inventoryItemId, oldLocationId);
+        }
+
+        const link = existing ?? this.links.create({ companyId, environment, productId });
+        link.shopifyProductId = sp.id;
+        link.shopifyVariantId = variant.id;
+        link.inventoryItemId = variant.inventoryItem.id;
+        link.locationId = locationId;
+        link.publishStatus = 'PUBLISHED';
+        link.lastSyncedAt = new Date();
+        await this.links.save(link);
+
+        return {
+            productId,
+            shopifyProductId: sp.id,
+            publishStatus: link.publishStatus,
+            stockSent: quantity,
+            priceSent: price.toFixed(2),
+            imagesUploaded: media.length,
+        };
     }
 
     // ───────── Quitar publicación (NO borra nada) ─────────
@@ -193,20 +273,66 @@ export class ShopifyProductsService {
         });
         this.throwUserErrors(data.productUpdate.userErrors);
 
+        const out = await this.gql.request<any>(companyId, environment, UNPUBLISH, {
+            id: link.shopifyProductId,
+            input: TEST_PUBLICATION_IDS.map((publicationId) => ({ publicationId })),
+        });
+        this.throwUserErrors(out.publishableUnpublish.userErrors);
+
         link.publishStatus = 'UNPUBLISHED';
         link.lastSyncedAt = new Date();
         await this.links.save(link);
         return { productId, publishStatus: link.publishStatus };
     }
 
-    // ───────── Privados ─────────
-    private async getLocationId(companyId: string, env: ShopifyEnvironment): Promise<string> {
-        const data = await this.gql.request<any>(companyId, env, LOCATIONS);
-        const loc = data.locations.nodes[0];
-        if (!loc) {
-            throw new RpcException(new BadRequestException('La tienda Shopify no tiene locations activas'));
+    // ───────── Sincronizar solo el stock (sin republicar) ─────────
+    async syncStock(companyId: string, productId: string, environment: ShopifyEnvironment) {
+        const link = await this.links.findOne({ where: { companyId, environment, productId } });
+        if (!link || !link.inventoryItemId) {
+            throw new RpcException(new NotFoundException('Este producto no está publicado en Shopify'));
         }
-        return loc.id;
+
+        const quantity = await this.stock.getAvailable(companyId, productId);
+        const locationId = TEST_LOCATION_ID;
+
+        const r = await this.gql.request<any>(companyId, environment, SET_QTY, {
+            input: {
+                name: 'available',
+                reason: 'correction',
+                ignoreCompareQuantity: true,
+                quantities: [{ inventoryItemId: link.inventoryItemId, locationId, quantity }],
+            },
+        });
+        this.throwUserErrors(r.inventorySetQuantities.userErrors);
+
+        link.locationId = locationId;
+        link.lastSyncedAt = new Date();
+        await this.links.save(link);
+        return { productId, stockSent: quantity };
+    }
+
+    // ───────── Privados ─────────
+
+    /** Pone en 0 el stock de la ubicación anterior. No interrumpe la publicación si falla. */
+    private async zeroOldLocation(
+        companyId: string,
+        env: ShopifyEnvironment,
+        inventoryItemId: string,
+        locationId: string,
+    ) {
+        try {
+            const r = await this.gql.request<any>(companyId, env, SET_QTY, {
+                input: {
+                    name: 'available',
+                    reason: 'correction',
+                    ignoreCompareQuantity: true,
+                    quantities: [{ inventoryItemId, locationId, quantity: 0 }],
+                },
+            });
+            this.throwUserErrors(r.inventorySetQuantities.userErrors);
+        } catch (e: any) {
+            this.logger.warn(`No se pudo limpiar la ubicación anterior ${locationId}: ${e?.message ?? e}`);
+        }
     }
 
     /** Sube los buffers a Shopify (staged upload) y devuelve los `files` para productSet. */

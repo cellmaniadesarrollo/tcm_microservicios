@@ -49,7 +49,7 @@ export class InventoryCoreController {
     );
 
     // Booleanos: "false" no debe convertirse en true
-    for (const key of ['hasTax', 'billableInRepairOrders']) {
+    for (const key of ['hasTax', 'priceIncludesTax', 'billableInSales', 'billableInRepairOrders']) {
       if (raw[key] !== undefined) raw[key] = raw[key] === 'true' || raw[key] === '1';
     }
 
