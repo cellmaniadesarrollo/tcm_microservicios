@@ -7,6 +7,7 @@ import { ClientsModule, Transport } from '@nestjs/microservices';
 import { ShopifyProductsController } from './controllers/shopify-products.controller';
 import { ShopifyProductsService } from './services/shopify-products.service';
 import { InventoryStockService } from './services/inventory-stock.service';
+import { ShopifyCredentialsModule } from '../shopify-credentials/shopify-credentials.module';
 
 @Module({
     imports: [
@@ -25,6 +26,7 @@ import { InventoryStockService } from './services/inventory-stock.service';
                 },
             },
         ]),
+        ShopifyCredentialsModule
     ],
     controllers: [ShopifyProductsController],
     providers: [ShopifyProductsService, InventoryStockService],

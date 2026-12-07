@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import {
     ArrayMinSize,
     ArrayUnique, IsArray, IsBoolean, IsEnum, IsInt, IsNumber,
-    IsOptional, IsString, IsUUID, MaxLength, Min,
+    IsOptional, IsString, IsUUID, Max, MaxLength, Min,
 } from 'class-validator';
 import { BillingMode, TrackingMode } from '../enums/product.enums';
 
@@ -82,4 +82,19 @@ export class CreateProductGatewayDto {
     @Type(() => Number)
     @IsInt({ each: true, message: 'Cada modelo debe ser un ID entero' })
     modelIds?: number[];
+
+    @IsOptional()
+    @Type(() => Number)
+    @IsNumber({ maxDecimalPlaces: 2 }, { message: 'El precio de instalación debe ser numérico, con máximo 2 decimales' })
+    @Min(0, { message: 'El precio de instalación no puede ser negativo' })
+    @Max(9999999999.99, { message: 'El precio de instalación es demasiado alto' })
+    installationPrice?: number | null;
+
+    @IsOptional()
+    @IsBoolean()
+    priceIncludesTax?: boolean;
+
+    @IsOptional()
+    @IsBoolean()
+    billableInSales?: boolean;
 }

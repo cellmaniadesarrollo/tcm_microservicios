@@ -51,3 +51,4 @@ tmp
 .env.prod
 
 xml-debug/
+microservices/shopify-sync/*.bat

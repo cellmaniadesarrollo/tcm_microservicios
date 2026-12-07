@@ -6,8 +6,8 @@ import { Product } from '../entities/product.entity';
 import { ProductImage } from '../entities/product-image.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/enums/audit-action.enum';
-// Ajusta estas rutas a donde tengas el módulo de auditoría
-
+import { OutboxService } from '../../outbox/services/outbox.service';
+import { enqueueProductUpserted } from '../events/enqueue-product-upserted';
 
 const MAX_IMAGES_PER_PRODUCT = 10;
 export interface UploadedKey {
@@ -33,7 +33,23 @@ export class ProductImagesService {
         private readonly dataSource: DataSource,
         private readonly s3: AwsS3Service,
         private readonly audit: AuditLogService,
+        private readonly outbox: OutboxService,
     ) { }
+
+    /**
+     * Toma el lock de la fila del producto y DESPUÉS fija updatedAt desde JS (así el guard de
+     * billing no ve una fecha anterior a la de un update concurrente), y encola el evento.
+     * Usar con el `em` de la transacción, al final de la operación.
+     */
+    private async touchAndEnqueue(em: EntityManager, productId: string, companyId: string): Promise<string[]> {
+        await em.findOne(Product, {
+            where: { id: productId, companyId },
+            select: { id: true },
+            lock: { mode: 'pessimistic_write' },
+        });
+        await em.update(Product, { id: productId, companyId }, { updatedAt: new Date() });
+        return enqueueProductUpserted(em, this.outbox, [productId]);
+    }
 
     // ───────────────────────── Subir ─────────────────────────
     async addImages(productId: string, files: UploadedFilePayload[], user: UserCtx) {
@@ -45,8 +61,11 @@ export class ProductImagesService {
         await this.assertProduct(this.dataSource.manager, productId, user.companyId);
 
         const uploaded = await this.uploadFiles(productId, user.companyId, files);
+        let outboxIds: string[] = [];
+        let saved: ProductImage[];
+
         try {
-            const saved = await this.dataSource.transaction(async (em) => {
+            saved = await this.dataSource.transaction(async (em) => {
                 await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`product_images:${productId}`]);
                 const rows = await this.insertImages(em, productId, uploaded, user.userId);
 
@@ -58,13 +77,16 @@ export class ProductImagesService {
                     userId: user.userId,
                     changes: { imagesAdded: { to: rows.map((r) => this.imageRef(r)) } },
                 });
+                outboxIds = await this.touchAndEnqueue(em, productId, user.companyId);
                 return rows;
             });
-            return this.toResponse(saved);
         } catch (error) {
             await this.cleanup(uploaded.map((u) => u.key));
             throw error;
         }
+
+        void this.outbox.dispatchNow(outboxIds);
+        return this.toResponse(saved);
     }
 
     // ───────────────────────── Listar ─────────────────────────
@@ -81,6 +103,7 @@ export class ProductImagesService {
     async setPrimary(productId: string, imageId: string, user: UserCtx) {
         await this.assertProduct(this.dataSource.manager, productId, user.companyId);
 
+        let outboxIds: string[] = [];
         await this.dataSource.transaction(async (em) => {
             await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`product_images:${productId}`]);
 
@@ -106,8 +129,10 @@ export class ProductImagesService {
                 userId: user.userId,
                 changes: { primaryImage: { from: previous ? this.imageRef(previous) : null, to: this.imageRef(image) } },
             });
+            outboxIds = await this.touchAndEnqueue(em, productId, user.companyId);
         });
 
+        void this.outbox.dispatchNow(outboxIds);
         return this.list(productId, user.companyId);
     }
 
@@ -115,6 +140,7 @@ export class ProductImagesService {
     async reorder(productId: string, imageIds: string[], user: UserCtx) {
         await this.assertProduct(this.dataSource.manager, productId, user.companyId);
 
+        let outboxIds: string[] = [];
         await this.dataSource.transaction(async (em) => {
             await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`product_images:${productId}`]);
 
@@ -138,7 +164,7 @@ export class ProductImagesService {
                 await em.update(ProductImage, { id: imageIds[i] }, { sortOrder: i });
             }
 
-            // Solo se audita si el orden realmente cambió
+            // Solo se audita y encola si el orden realmente cambió
             if (previousOrder.some((id, idx) => id !== imageIds[idx])) {
                 await this.audit.log(em, {
                     companyId: user.companyId,
@@ -148,9 +174,11 @@ export class ProductImagesService {
                     userId: user.userId,
                     changes: { imagesOrder: { from: previousOrder, to: imageIds } },
                 });
+                outboxIds = await this.touchAndEnqueue(em, productId, user.companyId);
             }
         });
 
+        void this.outbox.dispatchNow(outboxIds);
         return this.list(productId, user.companyId);
     }
 
@@ -158,6 +186,7 @@ export class ProductImagesService {
     async remove(productId: string, imageId: string, user: UserCtx) {
         await this.assertProduct(this.dataSource.manager, productId, user.companyId);
 
+        let outboxIds: string[] = [];
         const fileKey = await this.dataSource.transaction(async (em) => {
             await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`product_images:${productId}`]);
 
@@ -199,9 +228,11 @@ export class ProductImagesService {
                     ...(promoted ? { primaryImage: { from: removed, to: this.imageRef(promoted) } } : {}),
                 },
             });
+            outboxIds = await this.touchAndEnqueue(em, productId, user.companyId);
             return key;
         });
 
+        void this.outbox.dispatchNow(outboxIds);
         // Fuera de la transacción: si S3 falla, la BD ya quedó consistente
         await this.s3.deleteObject(fileKey);
         return this.list(productId, user.companyId);
