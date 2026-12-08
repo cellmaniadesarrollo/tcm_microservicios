@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, StreamableFile  } from '@nestjs/common';
 import { Auth } from '../common/auth/decorators/auth.decorator';
 import { User } from '../common/auth/decorators/user.decorator';
 import { CreateInvoiceGatewayDto } from './dto/create-invoice-gateway.dto';
@@ -6,6 +6,7 @@ import { SriDocumentsService } from './sri-documents.service';
 import { Groups } from '../common/auth/decorators/groups.decorator';
 import { CorrectInvoiceGatewayDto } from './dto/correct-invoice-gateway.dto';
 import { CreateCreditNoteGatewayDto } from './dto/create-credit-note-gateway.dto';
+import { from, lastValueFrom } from 'rxjs';
 
 @Controller('sri-invoices')
 @Auth()
@@ -75,5 +76,14 @@ export class SriDocumentsController {
   @Post(':id/print')
   print(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
     return this.service.printDocument(id, this.ctx(user));
+  }
+
+  @Get(':id/pdf')
+  async pdf(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+    const res: any = await lastValueFrom(from(this.service.getPdf(id, this.ctx(user)) as any));
+    return new StreamableFile(Buffer.from(res.base64, 'base64'), {
+      type: 'application/pdf',
+      disposition: 'inline',
+    });
   }
 }

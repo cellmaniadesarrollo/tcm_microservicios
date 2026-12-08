@@ -15,6 +15,7 @@ import { BroadcastModule } from '../broadcast/broadcast.module';
 import { KafkaModule } from '../kafka/kafka.module';
 import { PrintRequestService } from './services/print-request.service';
 import { PointsModule } from '../points/points.module';
+import { RidePdfService } from './services/ride-pdf.service';
 
 @Module({
   imports: [
@@ -38,7 +39,7 @@ import { PointsModule } from '../points/points.module';
   controllers: [DocumentsController],
   providers: [
     DocumentsService, DocumentMapper, SriXmlRenderer, SigningService, SriClientService,
-    SriSubmissionService, StockClientService, StockReconcileCron, PrintRequestService,
+    SriSubmissionService, StockClientService, StockReconcileCron, PrintRequestService, RidePdfService,
   ],
   exports: [DocumentsService, SigningService, SriSubmissionService, StockClientService, PrintRequestService],
 })
