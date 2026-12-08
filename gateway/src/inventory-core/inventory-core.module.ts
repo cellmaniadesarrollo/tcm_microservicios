@@ -43,5 +43,6 @@ import { StockTransfersService } from './stock-transfers/stock-transfers.service
   ],
   providers: [InventoryCoreService, InventoryCoreServiceClient, SuppliersService, ReceiptsService, SriService,
     StockVouchersService, EmployeesService, OrdersService, LabelsService, SpareCancellationsService, StockTransfersService],
+  exports: [InventoryCoreServiceClient],
 })
 export class InventoryCoreModule { }
