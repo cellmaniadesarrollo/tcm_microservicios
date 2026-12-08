@@ -45,4 +45,5 @@ export class StockBalance {
 
     @UpdateDateColumn({ name: 'updated_at' })
     updatedAt!: Date;
+
 }

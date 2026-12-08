@@ -22,6 +22,7 @@ import { LabelsModule } from './labels/labels.module';
 import { OutboxModule } from './outbox/outbox.module';
 import { SpareCancellationsModule } from './spare-cancellations/spare-cancellations.module';
 import { SpareAssignmentsSyncModule } from './spare-assignments-sync/spare-assignments-sync.module';
+import { StockTransfersModule } from './stock-transfers/stock-transfers.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { SpareAssignmentsSyncModule } from './spare-assignments-sync/spare-assig
     OutboxModule,
     SpareCancellationsModule,
     SpareAssignmentsSyncModule,
+    StockTransfersModule,
   ],
 })
 export class AppModule { }
