@@ -57,4 +57,8 @@ export class SriDocumentsService {
   printDocument(documentId: string, user: UserCtx) {
     return this.billing.send('print_document', { documentId, user });
   }
+
+  getPdf(documentId: string, user: UserCtx) {
+    return this.billing.send('get_document_pdf', { documentId, user });
+  }
 }
