@@ -500,4 +500,19 @@ export class OrdersGatewayService implements OnModuleInit {
             throw new HttpException(error?.message || 'Error al obtener la URL de impresión', status);
         }
     }
+
+    async saveDeviceReview(dto: any, user: any) {
+        try {
+            return await this.send('save_device_review', { dto, user });
+        } catch (error: any) {
+            throw new HttpException(
+                error.message || 'Error interno en la comunicación con el microservicio',
+                error.status || HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
+    getDeviceReview(orderId: number, user: any) {
+        return this.send('get_device_review', { orderId, user });
+    }
 }

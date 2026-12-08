@@ -64,6 +64,7 @@ import { OrderTotalsService } from './order-totals/order-totals.service';
 import { orderFingerprint } from './order-fingerprint';
 import { PartRequestArrivalService } from '../order-part-request/part-request-arrival.service';
 import { InvoiceEmissionStatus } from '../invoices/entities/order-invoice.entity';
+import { DeviceReview } from './entities/device-review.entity';
 export type ListOrdersOptions = {
   /** true = solo "mis órdenes" (filtradas por el usuario logueado). */
   mine?: boolean;
@@ -100,6 +101,8 @@ export class OrderWorkflowService {
     private readonly orderNoteLogRepository: Repository<OrderNoteLog>,
     @InjectRepository(WarehousePayment)
     private readonly warehousePaymentRepository: Repository<WarehousePayment>,
+    @InjectRepository(DeviceReview)
+    private readonly deviceReviewRepository: Repository<DeviceReview>,
 
 
     private readonly notificationsService: NotificationsService,
@@ -409,6 +412,7 @@ export class OrderWorkflowService {
 
   private readonly ESTADO_BODEGA = 9;
   private readonly ESTADO_INVENTARIO = 10;
+  private readonly ESTADO_EN_REVISION = 3;
 
   private async assertDeviceNotInWarehouseOrInventory(
     manager: EntityManager,
@@ -4008,6 +4012,98 @@ export class OrderWorkflowService {
       attachments.push(await manager.save(attachment));
     }
     return attachments;
+  }
+
+  async saveDeviceReview(
+    dto: { orderId: number; score: number; workingTags: string[]; note?: string },
+    user: { userId: string; companyId: string; branchId: string },
+  ) {
+    const score = Number(dto.score);
+    if (!Number.isInteger(score) || score < 1 || score > 10) {
+      throw new RpcException(new BadRequestException('El puntaje debe ser un entero de 1 a 10'));
+    }
+    const note = dto.note?.trim() || null;
+    if (score <= 5 && !note) {
+      throw new RpcException(new BadRequestException('Con puntaje de 5 o menos la nota es obligatoria'));
+    }
+    const tags = [...new Set((dto.workingTags ?? []).map((t) => String(t).trim()).filter(Boolean))].slice(0, 30);
+
+    const result = await this.orderRepo.manager.transaction(async (manager) => {
+      const order = await manager.findOne(Order, {
+        where: { id: dto.orderId, company_id: user.companyId },
+        relations: ['currentStatus'],
+      });
+      if (!order) throw new RpcException(new NotFoundException('Orden no encontrada'));
+
+      if (order.current_status_id !== this.ESTADO_EN_REVISION) {
+        throw new RpcException(
+          new BadRequestException(
+            `La orden debe estar EN REVISION para calificarla. Estado actual: ${order.currentStatus?.name ?? 'desconocido'}`,
+          ),
+        );
+      }
+
+      await this.orderValidationLockService.assertEditable(order.id, ['PASAR A BODEGA']);
+
+      // Mismas protecciones que pasarABodega: el equipo no debe estar ya en bodega/inventario
+      await this.assertDeviceNotInWarehouseOrInventory(
+        manager, order.device_id, user.companyId, order.id, true,
+      );
+
+      // Guarda o reemplaza la calificación
+      const repo = manager.getRepository(DeviceReview);
+      const existing = await repo.findOne({ where: { company_id: user.companyId, order_id: order.id } });
+      await repo.save(
+        repo.create({
+          ...(existing ?? {}),
+          order_id: order.id,
+          company_id: user.companyId,
+          score,
+          working_tags: tags,
+          note,
+          reviewed_by_id: user.userId,
+        }),
+      );
+
+      const observation = `Revisión técnica: ${score}/10${note ? ` - ${note}` : ''}`;
+      const change = await this.applyStatusChange(manager, order, this.ESTADO_BODEGA, observation, user);
+
+      return { orderId: order.id, observation, ...change };
+    });
+
+    // Fuera de la transacción
+    const userEntity = await this.userCacheService.getUserById(user.userId, user.companyId);
+
+    await this.emitNotification(
+      result.orderId, user.companyId, user.userId,
+      'status_changed', 'La orden fue revisada y enviada a bodega',
+    );
+
+    await this.broadcastService.publishOrderUpdated(result.orderId, 'status_changed', {
+      currentStatus: { id: this.ESTADO_BODEGA, name: result.toStatus.name },
+      statusHistoryEntry: {
+        id: result.history.id,
+        fromStatus: result.fromStatusId ? { id: result.fromStatusId, name: result.fromStatusName } : null,
+        toStatus: { id: this.ESTADO_BODEGA, name: result.toStatus.name },
+        changedBy: mapUser(userEntity),
+        observation: result.observation,
+        changed_at: result.history.changed_at,
+      },
+    });
+
+    return {
+      success: true,
+      orderId: result.orderId,
+      fromStatusId: result.fromStatusId,
+      toStatusId: this.ESTADO_BODEGA,
+      score,
+    };
+  }
+
+  async getDeviceReview(orderId: number, user: { companyId: string }) {
+    return this.orderRepo.manager.getRepository(DeviceReview).findOne({
+      where: { order_id: orderId, company_id: user.companyId },
+    });
   }
 }
 

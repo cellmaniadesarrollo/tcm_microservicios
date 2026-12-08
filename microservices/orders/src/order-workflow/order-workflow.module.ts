@@ -35,6 +35,7 @@ import { PartRequest } from '../order-part-request/entities/part-request.entity'
 import { OrderPaymentsListService } from './order-payments-list.service';
 import { OrderTotalsService } from './order-totals/order-totals.service';
 import { OrderPartRequestModule } from '../order-part-request/order-part-request.module';
+import { DeviceReview } from './entities/device-review.entity';
 
 @Module({
   imports: [UsersEmployeesEventsModule, NotificationsModule, AwsS3Module,
@@ -42,7 +43,7 @@ import { OrderPartRequestModule } from '../order-part-request/order-part-request
       OrderStatusHistory, OrderDelivery, PaymentMethod, PaymentType, OrderPayment,
       Attachment, OrderNote, OrderNoteLog, OrderShipping, OrderPotentialPurchase,
       SpareAssignment, OrderPriceAgreement, WarehousePayment, OrderExtraService,
-      OrderPendingProduct, PartRequest
+      OrderPendingProduct, PartRequest, DeviceReview
     ]),
     BroadcastModule, SearchHistoryModule, DevicesModule, OrderValidationLockModule, InvoicesModule, OrderPartRequestModule],
   controllers: [OrderWorkflowController],
