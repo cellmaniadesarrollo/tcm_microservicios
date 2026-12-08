@@ -143,6 +143,9 @@ export class BillingEventsListener {
                     xml: d.xml,
                     reason: d.reason,
                     modified: d.modified,
+                    qualityByCode: d.qualityByCode,
+                    sellerName: d.sellerName,
+                    sellerIdentification: d.sellerIdentification,
                 },
             });
             log.status = 'SENT';
