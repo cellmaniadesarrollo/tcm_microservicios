@@ -10,6 +10,9 @@ export interface InvoiceAuthorizedPayload {
     buyerName?: string;
     total?: number | string;
     xml?: string;
+    qualityByCode?: Record<string, string>;
+    sellerName?: string;
+    sellerIdentification?: string;
 }
 
 export const invoiceAuthorizedMail: MailType<InvoiceAuthorizedPayload> = {
@@ -33,11 +36,21 @@ export const invoiceAuthorizedMail: MailType<InvoiceAuthorizedPayload> = {
             `factura-${p.accessKey}`,
             p.xml,
             p.authorizationNumber,
+            p.qualityByCode
+                ? {
+                    qualityByCode: p.qualityByCode,
+                    sellerName: p.sellerName,
+                    sellerIdentification: p.sellerIdentification,
+                }
+                : undefined,
         );
 
         const hasPdf = attachments.some((a) => a.contentType === 'application/pdf');
+        const hasGarantia = attachments.some((a) => a.filename.startsWith('Garantia-'));
         const note = hasPdf
-            ? 'Adjuntamos el PDF y el XML de tu comprobante.'
+            ? hasGarantia
+                ? 'Adjuntamos el PDF, el XML de tu comprobante y tu certificado de garantía.'
+                : 'Adjuntamos el PDF y el XML de tu comprobante.'
             : p.xml ? 'Adjuntamos el archivo XML de tu comprobante.' : undefined;
 
         return {

@@ -1,3 +1,6 @@
+import { In } from 'typeorm';
+import { SriDocumentLine } from '../../sri-documents/entities/sri-document-line.entity';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
@@ -95,6 +98,30 @@ export class SriSubmissionService {
     };
   }
 
+  /** mainCode del XML -> calidad del producto (solo líneas con producto). */
+  private async qualityByCode(companyId: string, documentId: string): Promise<Record<string, string>> {
+    const lines = await this.ds
+      .getRepository(SriDocumentLine)
+      .find({ where: { documentId } });
+
+    const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
+    if (!ids.length) return {};
+
+    const products = await this.ds
+      .getRepository(ProductReplica)
+      .find({ where: { id: In(ids), companyId } });
+    const qualityById = new Map(
+      products.filter((p) => p.qualityName).map((p) => [p.id, p.qualityName!.trim().toUpperCase()]),
+    );
+
+    const map: Record<string, string> = {};
+    for (const l of lines) {
+      const q = l.productId ? qualityById.get(l.productId) : undefined;
+      if (q) map[l.mainCode] = q;
+    }
+    return map;
+  }
+
   /** Publica el evento de documento autorizado (factura/NC). Nunca lanza. */
   private async publishAuthorized(companyId: string, id: string) {
     try {
@@ -108,8 +135,14 @@ export class SriSubmissionService {
       }
 
       const event: any = this.toEvent(d, inv);
+      if (d.documentTypeCode === '01') {
+        event.qualityByCode = await this.qualityByCode(companyId, d.id);
+      }
       // La NC lleva su factura completa para que el dispatcher la envíe primero si falta.
-      if (inv && inv.statusCode === ST.AUTHORIZED) event.invoice = this.toEvent(inv, null);
+      if (inv && inv.statusCode === ST.AUTHORIZED) {
+        event.invoice = this.toEvent(inv, null);
+        event.invoice.qualityByCode = await this.qualityByCode(companyId, inv.id);
+      }
 
       await this.kafka.emit(
         TOPIC_DOC_AUTHORIZED,

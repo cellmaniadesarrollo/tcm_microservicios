@@ -57,7 +57,7 @@ function fmtDateTime(v?: string | Date): string | null {
 }
 
 // Busca <factura> o <notaCredito>, aunque venga envuelta en la autorización del SRI
-function findDocument(node: any, depth = 0): any {
+export function findDocument(node: any, depth = 0): any {
     if (node == null || depth > 8) return null;
 
     if (typeof node === 'string') {

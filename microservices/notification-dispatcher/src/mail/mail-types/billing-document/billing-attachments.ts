@@ -1,6 +1,12 @@
 import { Logger } from '@nestjs/common';
 import { MailAttachment } from '../../types/mail.types';
 import { buildRidePdf } from './ride.pdf';
+import {
+    buildGarantiaPdf,
+    getInvoiceCodes,
+    requiresGarantia,
+    GarantiaExtra,
+} from './garantia.pdf';
 
 const logger = new Logger('BillingAttachments');
 
@@ -22,6 +28,7 @@ export async function billingAttachments(
     baseName: string,
     xml?: string,
     authorizationNumber?: string,
+    warranty?: GarantiaExtra, // NUEVO: solo para facturas
 ): Promise<MailAttachment[]> {
     if (!xml) return [];
 
@@ -37,6 +44,24 @@ export async function billingAttachments(
     } catch (e: any) {
         // El correo sale igual con el XML
         logger.error(`No se pudo generar el PDF de ${baseName}: ${e.message}`);
+    }
+
+    // Garantía: solo si alguna línea es "ORIGINAL CELL"
+    if (warranty) {
+        try {
+            const codes = getInvoiceCodes(cleanXml); // vacío si es nota de crédito
+            if (requiresGarantia(warranty.qualityByCode, codes)) {
+                const garantia = await buildGarantiaPdf(cleanXml, warranty);
+                files.push({
+                    filename: `Garantia-${baseName}.pdf`,
+                    content: garantia,
+                    contentType: 'application/pdf',
+                });
+            }
+        } catch (e: any) {
+            // El correo sale igual sin la garantía
+            logger.error(`No se pudo generar la garantía de ${baseName}: ${e.message}`);
+        }
     }
 
     return files;
