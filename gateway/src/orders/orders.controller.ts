@@ -75,6 +75,7 @@ import {
   CreateOrderPaymentGatewayDto,
   PAYMENT_METHOD_TRANSFERENCIA_ID,
 } from './dto/create-order-payment-gateway.dto';
+import { SaveDeviceReviewGatewayDto } from './dto/save-device-review-gateway.dto';
 
 @Controller('orders')
 @Auth()
@@ -383,6 +384,12 @@ export class OrdersController {
       serializeFilesForMicroservice(processedFiles),
       toUserPayload(user),
     );
+  }
+
+  @Post(':orderId/invoice/emit')
+  @Groups('FACTURACION')
+  async emitInvoice(@Param('orderId', ParseIntPipe) orderId: number, @User() user: any) {
+    return this.ordersGatewayService.emitOrderInvoice(orderId, toUserPayload(user));
   }
 
   @Get('payment-catalogs')
@@ -849,5 +856,15 @@ export class OrdersController {
   @Get('print-endpoint/current')
   async getPrintEndpoint(@User() user: any, @Query('code') code?: string) {
     return this.ordersGatewayService.getPrintEndpoint(toUserPayload(user), code);
+  }
+
+  @Post('device-review')
+  async saveDeviceReview(@Body() dto: SaveDeviceReviewGatewayDto, @User() user: any) {
+    return this.ordersGatewayService.saveDeviceReview(dto, toUserPayload(user));
+  }
+
+  @Get(':orderId/device-review')
+  async getDeviceReview(@Param('orderId', ParseIntPipe) orderId: number, @User() user: any) {
+    return this.ordersGatewayService.getDeviceReview(orderId, toUserPayload(user));
   }
 }

@@ -5,34 +5,34 @@ import { City } from '../../catalogs/entities/city.entity';
 @Entity('customer_addresses')
 export class Address {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
   @ManyToOne(() => Customer, (customer) => customer.addresses, { onDelete: 'CASCADE' })
-  customer: Customer;
+  customer!: Customer;
 
   @ManyToOne(() => City, { eager: true, nullable: true })
-  city: City;
+  city!: City;
 
   @Column({ type: 'varchar', length: 50, nullable: true })
-  zone: string;
+  zone!: string;
 
   @Column({ type: 'varchar', length: 100, nullable: true })
-  sector: string;
+  sector!: string;
 
   @Column({ type: 'varchar', length: 100, nullable: true })
-  locality: string;
+  locality!: string;
 
   @Column({ type: 'varchar', length: 150, nullable: true })
-  mainStreet: string;
+  mainStreet!: string;
 
   @Column({ type: 'varchar', length: 150, nullable: true })
-  secondaryStreet: string;
+  secondaryStreet!: string;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
-  reference: string;
+  reference!: string;
 
   @Column({ type: 'varchar', length: 20, nullable: true })
-  postalCode: string;
+  postalCode!: string;
 
 @BeforeInsert()
 @BeforeUpdate()

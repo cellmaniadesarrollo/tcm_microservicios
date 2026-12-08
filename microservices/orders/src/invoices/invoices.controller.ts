@@ -44,6 +44,7 @@ export class InvoicesController {
       console.log('✅ MS Órdenes - Factura reenviada:', data.invoiceId);
       return result;
     } catch (error: any) {
+      if (error instanceof RpcException) throw error;
       console.error('🔥 Error crítico en MS Órdenes (resendInvoice):', error);
       if (error.stack) console.error(error.stack);
 
