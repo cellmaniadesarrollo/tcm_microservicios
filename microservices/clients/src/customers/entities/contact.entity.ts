@@ -5,19 +5,19 @@ import { ContactType } from '../../catalogs/entities/contact-type.entity';
 @Entity('customer_contacts')
 export class Contact {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
   @ManyToOne(() => Customer, (customer) => customer.contacts, { onDelete: 'CASCADE' })
-  customer: Customer;
+  customer!: Customer;
 
   @ManyToOne(() => ContactType, { eager: true })
-  contactType: ContactType;
+  contactType!: ContactType;
 
   @Column({ type: 'varchar', length: 100 })
-  value: string;
+  value!: string;
 
   @Column({ type: 'boolean', default: false })
-  isPrimary: boolean;
+  isPrimary!: boolean;
 
   @BeforeInsert()
   @BeforeUpdate()

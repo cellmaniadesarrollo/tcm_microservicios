@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { BroadcastService } from '../broadcast/broadcast.service';
 import { OrderExtraService } from '../order-extras/entities/order-extra-service.entity';
 import { OrderFinding } from '../order-findings/entities/order-finding.entity';
@@ -165,6 +165,18 @@ export class InvoicesService {
         return details;
     }
 
+    async getInvoiceSummaryByOrderIds(orderIds: number[]): Promise<Map<number, OrderInvoice>> {
+        const map = new Map<number, OrderInvoice>();
+        if (!orderIds.length) return map;
+
+        const rows = await this.orderInvoiceRepo.find({
+            where: { order_id: In(orderIds) },
+            order: { createdAt: 'DESC' },
+        });
+        for (const r of rows) if (!map.has(r.order_id)) map.set(r.order_id, r);
+        return map;
+    }
+
     async getInvoicesUpdatedAfter(fromCache: Date | null): Promise<OrderInvoice[]> {
         if (!fromCache) {
             return this.orderInvoiceRepo.find({ order: { updatedAt: 'ASC' } as any });
@@ -274,7 +286,10 @@ export class InvoicesService {
         });
 
         if (!invoice) {
-            throw new NotFoundException(`Factura ${invoiceId} no encontrada`);
+            throw new RpcException(new NotFoundException(`Factura ${invoiceId} no encontrada`));
+        }
+        if (invoice.status === InvoiceEmissionStatus.CONFIRMED) {
+            throw new RpcException(new BadRequestException('La factura ya fue emitida y autorizada'));
         }
 
         invoice.status = InvoiceEmissionStatus.PENDING;

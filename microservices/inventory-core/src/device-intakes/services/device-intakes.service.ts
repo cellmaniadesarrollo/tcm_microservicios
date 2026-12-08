@@ -1,0 +1,375 @@
+// device-intakes/services/device-intakes.service.ts
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
+import { createHash, randomUUID } from 'crypto';
+import { DataSource, In } from 'typeorm';
+import { AuditLogService } from '../../audit-log/audit-log.service';
+import { AuditAction } from '../../audit-log/enums/audit-action.enum';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
+import { MainBranchService } from '../../companies/main-branch.service';
+import { OrderReplica } from '../../orders-relay/entities/order-replica.entity';
+import { OutboxService } from '../../outbox/services/outbox.service';
+import { ProductName } from '../../product-catalogs/entities/product-name.entity';
+import { DEVICE_INTAKE_EVENTS, DEVICE_INTAKE_TOPICS } from '../constants/device-intake.topics';
+import { CreateDeviceIntakeDto, IntakePurchaseData } from '../dto/create-device-intake.dto';
+import { DeviceIntakeItem } from '../entities/device-intake-item.entity';
+import { DeviceIntake } from '../entities/device-intake.entity';
+import { IntakeComponent } from '../entities/intake-component.entity';
+import { ComponentCondition, ImeiStatus, IntakeMode } from '../enums/device-intake.enums';
+import { DeviceIntakeStockService } from './device-intake-stock.service';
+import { IntakeProductResolver } from './intake-product-resolver.service';
+import { IntakeSupplierService } from './intake-supplier.service';
+
+const bad = (m: string) => new RpcException(new BadRequestException(m));
+const conflict = (m: string) => new RpcException(new ConflictException(m));
+
+/** Lote creado por el ingreso para una pieza; el frontend lo usa para asignarla a una orden. */
+export interface CreatedIntakeItem {
+    productNameId: string;
+    productId: string;
+    lotId: string;
+}
+
+@Injectable()
+export class DeviceIntakesService {
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly stock: DeviceIntakeStockService,
+        private readonly resolver: IntakeProductResolver,
+        private readonly intakeSuppliers: IntakeSupplierService,
+        private readonly outbox: OutboxService,
+        private readonly audit: AuditLogService,
+        private readonly mainBranch: MainBranchService,
+        private readonly s3: AwsS3Service,
+    ) { }
+
+    async create(
+        dto: CreateDeviceIntakeDto,
+        purchase: IntakePurchaseData,
+        companyId: string,
+        userId: string,
+    ) {
+        const { clientRequestId, ...content } = dto;
+        const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex');
+
+        // Reintento idempotente
+        const prev = await this.dataSource.manager.findOne(DeviceIntake, {
+            where: { companyId, clientRequestId },
+        });
+        if (prev) {
+            if (prev.requestHash !== hash) throw conflict('Ese clientRequestId ya se usó con datos distintos');
+            const prevItems = await this.dataSource.manager.find(DeviceIntakeItem, {
+                where: { intakeId: prev.id },
+            });
+            return {
+                ok: true,
+                intakeId: prev.id,
+                replayed: true,
+                items: prevItems
+                    .filter((i) => i.lotId)
+                    .map((i) => ({
+                        productNameId: i.productNameId,
+                        productId: i.productId,
+                        lotId: i.lotId,
+                    })) as CreatedIntakeItem[],
+            };
+        }
+
+        // ── Catálogo ──
+        const catalog = await this.dataSource.manager.find(IntakeComponent, {
+            where: { companyId, isActive: true },
+        });
+        const byName = new Map(catalog.map((c) => [c.productNameId, c]));
+
+        const parts = dto.components.map((c) => {
+            const cat = byName.get(c.productNameId);
+            if (!cat) throw bad('Hay un componente que no está habilitado para el ingreso');
+            return { c, cat };
+        });
+        const good = parts.filter((p) => p.c.condition === ComponentCondition.GOOD);
+
+        // Fotos obligatorias y pertenencia a la empresa
+        const photoPrefix = `device-intakes/${companyId}/`;
+        for (const { c, cat } of parts) {
+            if (cat.requiresPhoto && !c.photoKey) throw bad('Una de las partes requiere foto');
+            if (c.photoKey && !c.photoKey.startsWith(photoPrefix)) throw bad('Foto inválida');
+        }
+
+        // NUEVO: el tope de 100 solo aplica a los componentes que miden en porcentaje.
+        // Los que miden en GB (memoria: 64, 128, 256...) no tienen ese tope.
+        for (const { c, cat } of parts) {
+            if (c.percentage != null && cat.measureUnit !== 'GB' && c.percentage > 100) {
+                throw bad('El porcentaje no puede ser mayor a 100');
+            }
+        }
+
+        // Entran a stock solo en modo PARTES: buenos, con valor y que registran stock
+        const stockable = dto.mode === IntakeMode.FULL
+            ? []
+            : good.filter((p) => p.cat.hasValue && p.cat.registersStock);
+
+        // ── Reglas de negocio ──
+        if (dto.mode === IntakeMode.FULL) {
+            if (dto.imeiStatus === ImeiStatus.LOST) {
+                throw bad('Un equipo con IMEI LOST solo puede ingresar por partes');
+            }
+            if (dto.totalValue == null || dto.totalValue <= 0 || !dto.deviceProductNameId || !dto.deviceProductTypeId) {
+                throw bad('Indica el producto y el valor del equipo');
+            }
+        } else {
+            if (!good.length) throw bad('Marca al menos un componente en buen estado');
+            if (stockable.some((p) => p.c.value <= 0)) throw bad('Cada parte buena necesita valor');
+        }
+
+        const enteredCents = dto.mode === IntakeMode.FULL
+            ? Math.round(dto.totalValue! * 100)
+            : stockable.reduce((s, p) => s + Math.round(p.c.value * 100), 0);
+
+        // ── Proveedor: se busca o crea fuera de la transacción ──
+        const supplierId = await this.intakeSuppliers.resolve(companyId, purchase.supplier);
+
+        // ── Productos: se resuelven FUERA de la transacción (products.create abre la suya) ──
+        const wanted = dto.mode === IntakeMode.FULL
+            ? [{
+                productNameId: dto.deviceProductNameId!,
+                productTypeId: dto.deviceProductTypeId!,
+                colorId: dto.deviceColorId,
+                qualityId: dto.deviceQualityId,
+                basePrice: dto.totalValue!,
+            }]
+            : stockable.map((p) => ({
+                productNameId: p.cat.productNameId,
+                productTypeId: p.cat.productTypeId,
+                basePrice: p.c.value,
+            }));
+
+        const productByKey = new Map<string, string>();
+        for (const w of wanted) {
+            const key = `${w.productNameId}:${w.productTypeId}`;
+            if (productByKey.has(key)) continue;
+            productByKey.set(
+                key,
+                await this.resolver.resolve(companyId, userId, { ...w, modelId: dto.deviceModelId, usageIds: dto.usageIds }),
+            );
+        }
+
+        let outboxIds: string[] = [];
+        let intakeId = '';
+        let createdItems: CreatedIntakeItem[] = [];
+
+        try {
+            await this.dataSource.transaction(async (em) => {
+                await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+                    `device_intake:${companyId}:${dto.orderId}`,
+                ]);
+
+                if (await em.exists(DeviceIntake, { where: { companyId, orderId: dto.orderId } })) {
+                    throw conflict('La orden ya fue ingresada a inventario');
+                }
+
+                const order = await em.findOne(OrderReplica, {
+                    where: { id: dto.orderId, company_id: companyId },
+                });
+                if (!order) throw bad('La orden no existe o aún no se sincroniza');
+                // TODO: restaurar cuando se manejen estados (ORDER_STATUS.TO_WAREHOUSE)
+
+                intakeId = randomUUID();
+                const branchId = await this.mainBranch.getMainBranchId(companyId, em);
+
+                await em.insert(DeviceIntake, {
+                    id: intakeId,
+                    companyId,
+                    supplierId,
+                    orderId: dto.orderId,
+                    devicePurchaseId: null, // se paga después en inventario
+                    deviceId: purchase.deviceId,
+                    imei: purchase.imei,
+                    imeiStatus: dto.imeiStatus,
+                    mode: dto.mode,
+                    purchaseAmount: null,
+                    enteredValue: (enteredCents / 100).toFixed(2),
+                    note: dto.note ?? null,
+                    clientRequestId,
+                    requestHash: hash,
+                    createdById: userId,
+                });
+
+                // Qué entra a stock
+                const entries = dto.mode === IntakeMode.FULL
+                    ? [{
+                        lineRef: randomUUID(),
+                        productNameId: dto.deviceProductNameId!,
+                        productTypeId: dto.deviceProductTypeId!,
+                        productId: productByKey.get(`${dto.deviceProductNameId}:${dto.deviceProductTypeId}`)!,
+                        quantity: 1,
+                        unitCost: dto.totalValue!,
+                        percentage: undefined as number | undefined,
+                        serial: purchase.imei as string | undefined,
+                        photoKey: undefined as string | undefined,
+                    }]
+                    : stockable.map((p) => ({
+                        lineRef: randomUUID(),
+                        productNameId: p.cat.productNameId,
+                        productTypeId: p.cat.productTypeId,
+                        productId: productByKey.get(`${p.cat.productNameId}:${p.cat.productTypeId}`)!,
+                        quantity: 1,
+                        unitCost: p.c.value,
+                        percentage: p.c.percentage as number | undefined,
+                        serial: undefined as string | undefined,
+                        photoKey: p.c.photoKey as string | undefined,
+                    }));
+
+                const received = entries.length
+                    ? await this.stock.receive(em, {
+                        companyId,
+                        userId,
+                        branchId,
+                        supplierId,
+                        orderId: dto.orderId,
+                        orderNumber: purchase.orderNumber,
+                        clientRequestId,
+                        requestHash: hash,
+                        lines: entries.map((e) => ({
+                            lineRef: e.lineRef,
+                            productId: e.productId,
+                            quantity: e.quantity,
+                            unitCost: e.unitCost,
+                            serial: e.serial,
+                        })),
+                    })
+                    : null;
+                if (received) await em.update(DeviceIntake, { id: intakeId }, { receiptId: received.receiptId });
+                const byRef = new Map((received?.results ?? []).map((r) => [r.lineRef, r]));
+
+                const items: Partial<DeviceIntakeItem>[] = entries.map((e) => {
+                    const r = byRef.get(e.lineRef)!;
+                    return {
+                        intakeId,
+                        productNameId: e.productNameId,
+                        productTypeId: e.productTypeId,
+                        condition: ComponentCondition.GOOD,
+                        value: e.unitCost.toFixed(2),
+                        percentage: e.percentage != null ? e.percentage.toFixed(2) : null,
+                        productId: r.productId,
+                        lotId: r.lotId,
+                        stockUnitId: r.unitId ?? null,
+                        photoKey: e.photoKey ?? null,
+                    };
+                });
+
+                // NUEVO: lotes creados, para que el frontend asigne cada pieza a una orden
+                createdItems = entries.map((e) => {
+                    const r = byRef.get(e.lineRef)!;
+                    return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
+                });
+
+                // Malos, y buenos sin stock (marco, bandeja SIM, o partes en modo FULL): solo se registran
+                parts
+                    .filter((p) => p.c.condition === ComponentCondition.BAD || !stockable.includes(p))
+                    .forEach((p) =>
+                        items.push({
+                            intakeId,
+                            productNameId: p.cat.productNameId,
+                            productTypeId: p.cat.productTypeId,
+                            condition: p.c.condition,
+                            value: '0',
+                            percentage: p.c.percentage != null ? p.c.percentage.toFixed(2) : null,
+                            note: p.c.note ?? null,
+                            photoKey: p.c.photoKey ?? null,
+                        }),
+                    );
+                await em.insert(DeviceIntakeItem, items as any[]);
+
+                await this.audit.log(em, {
+                    companyId,
+                    entity: DeviceIntake,
+                    entityId: intakeId,
+                    action: AuditAction.CREATED,
+                    userId,
+                });
+
+                outboxIds = await this.outbox.enqueue(em, [{
+                    companyId,
+                    topic: DEVICE_INTAKE_TOPICS.COMPLETED,
+                    eventType: DEVICE_INTAKE_EVENTS.COMPLETED,
+                    key: String(dto.orderId),
+                    payload: {
+                        orderId: dto.orderId,
+                        intakeId,
+                        supplierId,
+                        imeiStatus: dto.imeiStatus,
+                        mode: dto.mode,
+                    },
+                }]);
+            });
+        } catch (e: any) {
+            if (e?.code === '23505') throw conflict('La orden ya fue ingresada a inventario');
+            throw e;
+        }
+
+        void this.outbox.dispatchNow(outboxIds);
+        return { ok: true, intakeId, replayed: false, items: createdItems };
+    }
+
+    async getByOrder(companyId: string, orderId: number) {
+        const intake = await this.dataSource.manager.findOne(DeviceIntake, {
+            where: { companyId, orderId },
+        });
+        if (!intake) return null;
+        const items = await this.dataSource.manager.find(DeviceIntakeItem, {
+            where: { intakeId: intake.id },
+        });
+        const names = await this.dataSource.manager.find(ProductName, {
+            where: { id: In(items.map((i) => i.productNameId)) },
+        });
+        const nameById = new Map(names.map((n) => [n.id, n.name]));
+        // URL firmada por cada foto
+        const withPhotos = await Promise.all(
+            items.map(async (i) => ({
+                ...i,
+                name: nameById.get(i.productNameId),
+                photoUrl: i.photoKey ? await this.s3.getPresignedUrl(i.photoKey) : null,
+            })),
+        );
+        return { ...intake, items: withPhotos };
+    }
+
+    async listComponents(companyId: string, deviceTypeId?: number | string) {
+        const typeId = deviceTypeId == null || deviceTypeId === '' ? null : Number(deviceTypeId);
+        const rows = await this.dataSource
+            .createQueryBuilder(IntakeComponent, 'c')
+            .innerJoin(ProductName, 'n', 'n.id = c.productNameId')
+            .select('c.id', 'id')
+            .addSelect('c.productNameId', 'productNameId')
+            .addSelect('c.productTypeId', 'productTypeId')
+            .addSelect('c.deviceTypeId', 'deviceTypeId')
+            .addSelect('n.name', 'label')
+            .addSelect('c.hasValue', 'hasValue')
+            .addSelect('c.hasPercentage', 'hasPercentage')
+            .addSelect('c.measureUnit', 'measureUnit') // NUEVO
+            .addSelect('c.registersStock', 'registersStock')
+            .addSelect('c.requiresPhoto', 'requiresPhoto')
+            .where('c.companyId = :companyId AND c.isActive = true', { companyId })
+            .orderBy('c.sortOrder', 'ASC')
+            .addOrderBy('n.name', 'ASC')
+            .getRawMany();
+        return rows.filter(
+            (r) => r.deviceTypeId == null || typeId == null || Number.isNaN(typeId) || r.deviceTypeId === typeId,
+        );
+    }
+
+    // Sube una foto a S3 y devuelve su clave
+    async uploadPhoto(
+        companyId: string,
+        file: { buffer: string; originalname: string; mimetype: string },
+    ) {
+        if (!file?.mimetype?.startsWith('image/')) throw bad('La foto debe ser una imagen');
+        const key = await this.s3.uploadBuffer(
+            Buffer.from(file.buffer, 'base64'), // AJUSTAR si serializeFilesForMicroservice usa otro formato
+            file.originalname,
+            file.mimetype,
+            `device-intakes/${companyId}/`,
+        );
+        return { photoKey: key };
+    }
+}

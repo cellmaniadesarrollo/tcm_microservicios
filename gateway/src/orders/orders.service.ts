@@ -214,6 +214,10 @@ export class OrdersGatewayService implements OnModuleInit {
         return this.send('close_order', { dto, files, user }, LONG_MS);
     }
 
+    emitOrderInvoice(orderId: number, user: any) {
+        return this.send('emit_order_invoice', { orderId, user }, LONG_MS);
+    }
+
     getPaymentCatalogs() {
         return this.send('get_payment_catalogs');
     }
@@ -495,5 +499,20 @@ export class OrdersGatewayService implements OnModuleInit {
             const status = Number(error?.status) || HttpStatus.INTERNAL_SERVER_ERROR;
             throw new HttpException(error?.message || 'Error al obtener la URL de impresión', status);
         }
+    }
+
+    async saveDeviceReview(dto: any, user: any) {
+        try {
+            return await this.send('save_device_review', { dto, user });
+        } catch (error: any) {
+            throw new HttpException(
+                error.message || 'Error interno en la comunicación con el microservicio',
+                error.status || HttpStatus.INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
+    getDeviceReview(orderId: number, user: any) {
+        return this.send('get_device_review', { orderId, user });
     }
 }

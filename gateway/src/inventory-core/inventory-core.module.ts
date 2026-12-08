@@ -41,5 +41,6 @@ import { SpareCancellationsService } from './spare-cancellations/spare-cancellat
   ],
   providers: [InventoryCoreService, InventoryCoreServiceClient, SuppliersService, ReceiptsService, SriService,
     StockVouchersService, EmployeesService, OrdersService, LabelsService, SpareCancellationsService],
+  exports: [InventoryCoreServiceClient],
 })
 export class InventoryCoreModule { }

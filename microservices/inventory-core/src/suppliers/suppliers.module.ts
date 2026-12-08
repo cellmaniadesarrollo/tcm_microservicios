@@ -9,5 +9,6 @@ import { Country } from '../catalogs/entities/country.entity';
   imports: [TypeOrmModule.forFeature([Supplier, Country])],
   controllers: [SuppliersController],
   providers: [SuppliersService],
+  exports: [SuppliersService],
 })
 export class SuppliersModule { }

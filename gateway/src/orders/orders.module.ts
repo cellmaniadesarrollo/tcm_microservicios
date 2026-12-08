@@ -41,5 +41,6 @@ import { DevicePurchasesGatewayService } from './device-purchases/device-purchas
   providers: [OrdersGatewayService, PartRequestsGatewayService, OrderServiceClient,
     InvoicesGatewayService, OrderDiscountsService, PartRequestReportsGatewayService, PurchaseLeadsGatewayService,
     DevicePurchasesGatewayService],
+  exports: [OrderServiceClient],
 })
 export class OrdersModule { }
