@@ -149,7 +149,12 @@ export class DeviceIntakesService {
             if (productByKey.has(key)) continue;
             productByKey.set(
                 key,
-                await this.resolver.resolve(companyId, userId, { ...w, modelId: dto.deviceModelId, usageIds: dto.usageIds }),
+                await this.resolver.resolve(companyId, userId, {
+                    ...w,
+                    modelId: dto.deviceModelId,
+                    usageIds: dto.usageIds,
+                    attachModelImage: dto.mode === IntakeMode.FULL,
+                }),
             );
         }
 
