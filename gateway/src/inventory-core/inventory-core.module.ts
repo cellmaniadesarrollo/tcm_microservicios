@@ -20,6 +20,8 @@ import { LabelsController } from './labels/labels.controller';
 import { LabelsService } from './labels/labels.service';
 import { SpareCancellationsController } from './spare-cancellations/spare-cancellations.controller';
 import { SpareCancellationsService } from './spare-cancellations/spare-cancellations.service';
+import { StockTransfersController } from './stock-transfers/stock-transfers.controller';
+import { StockTransfersService } from './stock-transfers/stock-transfers.service';
 
 @Module({
   imports: [
@@ -37,10 +39,10 @@ import { SpareCancellationsService } from './spare-cancellations/spare-cancellat
     AuthModule,
   ],
   controllers: [InventoryCoreController, SuppliersController, ReceiptsController, SriController, StockVouchersController,
-    EmployeesController, OrdersController, LabelsController, SpareCancellationsController
+    EmployeesController, OrdersController, LabelsController, SpareCancellationsController, StockTransfersController
   ],
   providers: [InventoryCoreService, InventoryCoreServiceClient, SuppliersService, ReceiptsService, SriService,
-    StockVouchersService, EmployeesService, OrdersService, LabelsService, SpareCancellationsService],
+    StockVouchersService, EmployeesService, OrdersService, LabelsService, SpareCancellationsService, StockTransfersService],
   exports: [InventoryCoreServiceClient],
 })
 export class InventoryCoreModule { }

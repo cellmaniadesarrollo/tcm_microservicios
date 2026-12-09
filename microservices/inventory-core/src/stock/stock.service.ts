@@ -102,6 +102,31 @@ export interface RegisterReturnInput {
     lines: ReturnLineInput[];
 }
 
+export interface TransferLineInput {
+    lineRef: string;
+    lotId: string;
+    quantity: number;
+    /** Solo productos SERIAL: unidades que viajan. Debe haber `quantity`. */
+    unitIds?: string[];
+}
+
+export interface RegisterTransferInput {
+    companyId: string;
+    userId: string;
+    originBranchId: string;
+    destinationBranchId: string;
+    reference?: { type: string; id: string };
+    lines: TransferLineInput[];
+}
+
+export interface TransferLineResult {
+    lineRef: string;
+    lotId: string;
+    lotCode: number;
+    productId: string;
+    quantity: number;
+}
+
 export interface CreatedLot {
     lineRef: string;
     lotId: string;
@@ -558,6 +583,130 @@ export class StockService {
             await em.update(StockUnit, { id: In(part) }, { status: UnitStatus.AVAILABLE });
         }
         for (const part of chunk(movements)) await em.insert(StockMovement, part);
+    }
+
+    /**
+     * Mueve stock de una sucursal a otra: mismo lote y mismas unidades.
+     * DEBE llamarse dentro de la transacción de quien confirma.
+     * Precondición: quien llama ya validó que ambas sucursales son de la empresa y están activas.
+     */
+    async registerTransfer(em: EntityManager, input: RegisterTransferInput): Promise<TransferLineResult[]> {
+        const { companyId, userId, originBranchId, destinationBranchId, lines } = input;
+        if (!lines.length) throw bad('No hay líneas para transferir');
+        if (originBranchId === destinationBranchId) throw bad('La sucursal destino debe ser distinta a la de origen');
+
+        const lotIds = this.validateMoveLines(lines);
+        const lotInfo = await this.loadLotsForMove(em, companyId, lotIds);
+
+        // El lote puede no tener todavía saldo en el destino: se crea en 0 (si ya existe, no se toca)
+        await em
+            .createQueryBuilder()
+            .insert()
+            .into(StockBalance)
+            .values([...lotIds].sort().map((lotId) => ({
+                lotId,
+                branchId: destinationBranchId,
+                companyId,
+                productId: lotInfo.get(lotId)!.lot.productId,
+                onHand: 0,
+                reserved: 0,
+            })))
+            .orIgnore()
+            .execute();
+
+        // Bloqueo de origen y destino en orden estable (lote, sucursal): evita deadlocks A→B / B→A
+        const rows = await em
+            .createQueryBuilder(StockBalance, 'b')
+            .setLock('pessimistic_write')
+            .where('b.lotId IN (:...lotIds)', { lotIds })
+            .andWhere('b.branchId IN (:...branchIds)', { branchIds: [originBranchId, destinationBranchId] })
+            .orderBy('b.lotId', 'ASC')
+            .addOrderBy('b.branchId', 'ASC')
+            .getMany();
+        const originBalances = new Map(
+            rows.filter((b) => b.branchId === originBranchId).map((b) => [b.lotId, b] as [string, StockBalance]),
+        );
+        const unitById = await this.lockUnits(em, companyId, lines.flatMap((l) => l.unitIds ?? []));
+
+        const results: TransferLineResult[] = [];
+        const movements: Array<Partial<StockMovement>> = [];
+        const movedUnitIds: string[] = [];
+
+        lines.forEach((line, i) => {
+            const label = `Línea ${i + 1}`;
+            const { lot, trackingMode } = lotInfo.get(line.lotId)!;
+            const balance = originBalances.get(line.lotId);
+            const available = balance ? balance.onHand - balance.reserved : 0;
+
+            if (line.quantity > available) {
+                throw bad(`${label}: el lote #${lot.code} solo tiene ${available} disponible(s) en la sucursal de origen`);
+            }
+
+            const ids = line.unitIds ?? [];
+            if (trackingMode === TrackingMode.SERIAL) {
+                if (ids.length !== line.quantity) {
+                    throw bad(`${label}: elige las ${line.quantity} unidades (IMEI/serial) que se transfieren`);
+                }
+                for (const id of ids) {
+                    const u = unitById.get(id);
+                    if (!u || u.lotId !== lot.id || u.branchId !== originBranchId) {
+                        throw bad(`${label}: alguna unidad no pertenece al lote #${lot.code} en la sucursal de origen`);
+                    }
+                    if (u.status !== UnitStatus.AVAILABLE) {
+                        throw bad(`${label}: la unidad ${u.serial} no está disponible (estado ${u.status})`);
+                    }
+                }
+            } else if (ids.length) {
+                throw bad(`${label}: un producto por cantidad no lleva unidades`);
+            }
+
+            const base = {
+                companyId,
+                productId: lot.productId,
+                lotId: lot.id,
+                unitCost: lot.unitCost,
+                referenceType: input.reference?.type,
+                referenceId: input.reference?.id,
+                createdById: userId,
+            };
+            const out = { ...base, branchId: originBranchId, type: MovementType.TRANSFER_OUT };
+            const into = { ...base, branchId: destinationBranchId, type: MovementType.TRANSFER_IN };
+
+            if (trackingMode === TrackingMode.SERIAL) {
+                for (const unitId of ids) {
+                    movements.push({ ...out, unitId, quantity: -1 }, { ...into, unitId, quantity: 1 });
+                }
+                movedUnitIds.push(...ids);
+            } else {
+                movements.push({ ...out, quantity: -line.quantity }, { ...into, quantity: line.quantity });
+            }
+
+            results.push({
+                lineRef: line.lineRef,
+                lotId: lot.id,
+                lotCode: lot.code,
+                productId: lot.productId,
+                quantity: line.quantity,
+            });
+        });
+
+        // Escrituras (después de validar todo)
+        for (const line of lines) {
+            for (const [branchId, sign] of [[originBranchId, '-'], [destinationBranchId, '+']]) {
+                await em
+                    .createQueryBuilder()
+                    .update(StockBalance)
+                    .set({ onHand: () => `on_hand ${sign} ${line.quantity}` }) // quantity ya validada como entero
+                    .where('lot_id = :lotId AND branch_id = :branchId', { lotId: line.lotId, branchId })
+                    .execute();
+            }
+        }
+        for (const part of chunk(movedUnitIds)) {
+            await em.update(StockUnit, { id: In(part) }, { branchId: destinationBranchId });
+        }
+        for (const part of chunk(movements)) await em.insert(StockMovement, part);
+
+        return results;
     }
 
     /** Valida forma de las líneas y devuelve los lotes (sin repetir). */
