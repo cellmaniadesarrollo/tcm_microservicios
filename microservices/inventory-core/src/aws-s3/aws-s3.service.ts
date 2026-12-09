@@ -127,4 +127,17 @@ export class AwsS3Service {
       console.error(`Error eliminando ${fileKey} de S3:`, error);
     }
   }
+
+  /** Lee un objeto de S3 y devuelve su contenido y tipo. */
+  async getObjectBuffer(fileKey: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const res = await this.s3Client.send(
+      new GetObjectCommand({ Bucket: this.bucketName, Key: fileKey }),
+    );
+    if (!res.Body) throw new InternalServerErrorException('Archivo vacío en S3');
+    const bytes = await res.Body.transformToByteArray();
+    return {
+      buffer: Buffer.from(bytes),
+      contentType: (res.ContentType ?? '').split(';')[0].trim().toLowerCase(),
+    };
+  }
 }

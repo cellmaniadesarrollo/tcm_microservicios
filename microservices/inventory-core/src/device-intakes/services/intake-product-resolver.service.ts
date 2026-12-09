@@ -1,6 +1,7 @@
 // device-intakes/services/intake-product-resolver.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { Model } from '../../devices-replica/entities/model.entity';
 import { ProductImage } from '../../products/entities/product-image.entity';
 import { Product } from '../../products/entities/product.entity';
@@ -27,6 +28,7 @@ export class IntakeProductResolver {
         private readonly dataSource: DataSource,
         private readonly products: ProductsService,
         private readonly images: ProductImagesService,
+        private readonly s3: AwsS3Service,
     ) { }
 
     /**
@@ -74,6 +76,45 @@ export class IntakeProductResolver {
         );
         if (p.attachModelImage) await this.attachModelImageIfMissing(created.id, p.modelId, companyId, userId);
         return created.id;
+    }
+
+    // ───────────────────────── Foto del ingreso (por partes) ─────────────────────────
+
+    /**
+     * Foto de una pieza del ingreso por partes: se COPIA al producto (sube un archivo nuevo
+     * a su carpeta) solo si el producto aún no tiene imágenes. Best effort: nunca rompe el ingreso.
+     */
+    async attachIntakePhotoIfMissing(productId: string, photoKey: string, companyId: string, userId: string) {
+        try {
+            if (!photoKey.startsWith(`device-intakes/${companyId}/`)) return;
+
+            const hasImages = await this.dataSource.manager.exists(ProductImage, { where: { productId } });
+            if (hasImages) return;
+
+            const { buffer, contentType } = await this.s3.getObjectBuffer(photoKey);
+            const ext = EXT_BY_MIME[contentType];
+            if (!ext) {
+                this.logger.warn(`Tipo de foto no soportado (${contentType}) en ${photoKey}`);
+                return;
+            }
+            if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+                this.logger.warn(`Tamaño de foto inválido (${buffer.length}) en ${photoKey}`);
+                return;
+            }
+
+            await this.images.addImages(
+                productId,
+                [{
+                    buffer: buffer.toString('base64'),
+                    originalname: `ingreso-${productId}.${ext}`,
+                    mimetype: contentType,
+                    size: buffer.length,
+                }],
+                { userId, companyId },
+            );
+        } catch (err: any) {
+            this.logger.warn(`No se pudo adjuntar la foto del ingreso al producto ${productId}: ${err?.message ?? err}`);
+        }
     }
 
     // ───────────────────────── Imagen del modelo ─────────────────────────
