@@ -33,6 +33,6 @@ import { SaleSearchQuery } from './queries/sale-search.query';
   controllers: [ProductsController, ProductImagesController, SaleSearchController],
   // providers:
   providers: [ProductsService, ProductListQuery, ProductDetailQuery, ReceiptSearchQuery, SaleSearchQuery, ProductImagesService],
-  exports: [ProductsService],
+  exports: [ProductsService, ProductImagesService],
 })
 export class ProductsModule { }
