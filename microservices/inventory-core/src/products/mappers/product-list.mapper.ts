@@ -2,6 +2,7 @@ import { Product } from '../entities/product.entity';
 import { ProductModel } from '../entities/product-model.entity';
 import { ProductUsageLink } from '../entities/product-usage-link.entity';
 import { groupBy, indexBy } from '../helpers/group.helpers';
+import { mapBranchStock } from './branch-stock.mapper';
 import {
     mapBrands,
     mapColor,
@@ -19,6 +20,8 @@ export interface ProductListExtras {
     imageUrls: Map<string, string | null>;
     stockRows: any[];
     lastLotRows: any[];
+    branchRows: any[];
+    branchNames: Map<string, string>;
 }
 
 export function mapProductListItems(rows: Product[], extras: ProductListExtras) {
@@ -52,6 +55,10 @@ export function mapProductListItems(rows: Product[], extras: ProductListExtras) 
             imageUrl: extras.imageUrls.get(p.id) ?? null,
             createdAt: p.createdAt,
             stock: mapStock(stockByProduct.get(p.id), p.minStock),
+            stockByBranch: mapBranchStock(
+                extras.branchRows.filter((r) => r.productId === p.id),
+                extras.branchNames,
+            ),
             lastLot: lastLot
                 ? {
                     code: Number(lastLot.code),

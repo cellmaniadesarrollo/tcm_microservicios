@@ -4,7 +4,7 @@ import { EntityManager, In, Repository } from 'typeorm';
 import { BroadcastService } from '../broadcast/broadcast.service';
 import { OrderExtraService } from '../order-extras/entities/order-extra-service.entity';
 import { OrderFinding } from '../order-findings/entities/order-finding.entity';
-import { SpareAssignment } from '../spare-assignments/entities/spare-assignment.entity';
+import { SPARE_ORIGIN, SpareAssignment } from '../spare-assignments/entities/spare-assignment.entity';
 import { BillingSnapshotDto } from '../order-findings/dto/close-order.dto';
 import { Order } from '../order-workflow/entities/order.entity';
 import { OrderInvoice, InvoiceEmissionStatus } from './entities/order-invoice.entity';
@@ -21,6 +21,11 @@ export interface InvoiceDetailLine {
     quantity: number;
     discount: number;
     unit_price: number;
+    origin?: string;
+    installation_price?: number | null;
+    sku?: string;            // nuevo
+    batch_number?: number;   // nuevo → lots_replica.code
+    product_name?: string;   // nuevo
 }
 
 interface AuthContext {
@@ -45,7 +50,11 @@ export class InvoicesService {
         @InjectRepository(OrderInvoiceBatch)
         private readonly orderInvoiceBatchRepo: Repository<OrderInvoiceBatch>,
     ) { }
-
+    private resolveOrigin(details: InvoiceDetailLine[]): string {
+        return details.some((d) => d.origin === SPARE_ORIGIN.INVENTORY_CORE)
+            ? SPARE_ORIGIN.INVENTORY_CORE
+            : SPARE_ORIGIN.LEGACY;
+    }
     async onModuleInit() {
         setTimeout(async () => {
             try {
@@ -72,11 +81,11 @@ export class InvoicesService {
     ): Promise<OrderInvoice> {
 
         if (!billing?.id) {
-        throw new RpcException(
-            new BadRequestException(
-            'Se requiere el ID del cliente de facturación (billing.id) para emitir la factura',
-            ),
-        );
+            throw new RpcException(
+                new BadRequestException(
+                    'Se requiere el ID del cliente de facturación (billing.id) para emitir la factura',
+                ),
+            );
         }
 
         const invoice = this.orderInvoiceRepo.create({
@@ -98,17 +107,23 @@ export class InvoicesService {
         try {
             await this.broadcastService.publishInvoiceEmissionRequested({
                 order_id: orderId,
+                company_id: companyId,   // nuevo
+                branch_id: branchId,     // nuevo
                 details,
                 emisor_id: billing.id,
                 user_id: closedByUserId,
-                emisor: {
-                    establishment: branchId,
-                },
+                emisor: { establishment: branchId },
                 payment_method: paymentMethodId,
                 type_id: INVOICE_TYPE_ID,
-            });
+
+
+            }, this.resolveOrigin(details));
         } catch (err: any) {
-            console.error(`❌ Error publicando INVOICE_EMISSION_REQUESTED para orden ${orderId}:`, err.message);
+            console.error(`❌ Error publicando factura de orden ${orderId}:`, err.message);
+            // Si queda PENDING, no se puede volver a emitir desde la orden
+            saved.status = InvoiceEmissionStatus.ERROR;
+            saved.error_message = `Error al publicar: ${err.message?.slice(0, 450)}`;
+            await this.orderInvoiceRepo.save(saved);
         }
 
         return saved;
@@ -121,23 +136,50 @@ export class InvoicesService {
     ): Promise<InvoiceDetailLine[]> {
         const details: InvoiceDetailLine[] = [];
 
+        const coreCount = billableSpareAssignments.filter(
+            (sa) => sa.origin === SPARE_ORIGIN.INVENTORY_CORE,
+        ).length;
+
+        // Hay una sola factura por orden: no se puede repartir entre dos topics
+        if (coreCount > 0 && coreCount < billableSpareAssignments.length) {
+            throw new RpcException(new BadRequestException(
+                'La orden mezcla repuestos legacy e inventory-core: debe facturarse manualmente',
+            ));
+        }
+
+        // Extras de instalación que ya viajan en installation_price
+        const installationExtraIds = new Set<number>();
+
         for (const sa of billableSpareAssignments) {
-            details.push({
+            const line: InvoiceDetailLine = {
                 movement_id: sa.movement_id,
                 quantity: sa.quantity,
                 discount: 0,
                 unit_price: Number(sa.unit_price),
-            });
+            };
+
+            if (sa.origin === SPARE_ORIGIN.INVENTORY_CORE) {
+                line.origin = sa.origin;
+                line.installation_price =
+                    sa.installation_price == null ? null : Number(sa.installation_price);
+                line.sku = sa.sku;
+                line.batch_number = sa.batch_number;
+                line.product_name = sa.product_name;
+                if (sa.installation_price != null && sa.extra_service_id != null) {
+                    installationExtraIds.add(sa.extra_service_id);
+                }
+            }
+
+            details.push(line);
         }
 
         const extraServices = await manager.getRepository(OrderExtraService).find({
             where: { order_id: orderId },
         });
 
-        const totalExtras = extraServices.reduce(
-            (sum, s) => sum + Number(s.total_price || 0),
-            0,
-        );
+        const totalExtras = extraServices
+            .filter((s) => !installationExtraIds.has(s.id))
+            .reduce((sum, s) => sum + Number(s.total_price || 0), 0);
 
         const findings = await manager.getRepository(OrderFinding).find({
             where: { order_id: orderId, is_active: true },
@@ -299,6 +341,8 @@ export class InvoicesService {
         try {
             await this.broadcastService.publishInvoiceEmissionRequested({
                 order_id: saved.order_id,
+                company_id: saved.company_id,   // nuevo
+                branch_id: saved.branch_id,     // nuevo
                 details: saved.details,
                 emisor_id: saved.billing_id,
                 user_id: saved.closed_by_user_id,
@@ -308,7 +352,9 @@ export class InvoicesService {
                 payment_method: saved.payment_method_id,
                 type_id: saved.type_id,
                 is_resend: true, // permite al legacy distinguir retry de emisión original si necesita upsert
-            });
+
+
+            }, this.resolveOrigin(saved.details));
         } catch (err: any) {
             console.error(`❌ Error republicando INVOICE_EMISSION_REQUESTED (reenvío) orden ${saved.order_id}:`, err.message);
             saved.status = InvoiceEmissionStatus.ERROR;

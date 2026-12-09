@@ -34,9 +34,12 @@ export class ModelsSyncService {
         @InjectRepository(Brand) private readonly brandRepo: Repository<Brand>,
         @InjectRepository(Model) private readonly modelRepo: Repository<Model>,
         private readonly technicalSync: TechnicalModelsSyncService,
-    ) { }
+    ) {
+
+    }
 
     onModuleInit() {
+        this.logger.log('🔄 ModelsSyncService inicializado; arrancando sincronización...');
         void this.runSafe();
     }
 

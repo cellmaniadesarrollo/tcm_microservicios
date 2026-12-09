@@ -7,6 +7,7 @@ import { CompaniesModule } from '../companies/companies.module';
 import { ProductsReplicaModule } from '../products-replica/products-replica.module';
 import { LotsReplicaModule } from '../lots-replica/lots-replica.module';
 import { ClientsReplicaModule } from '../clients-replica/clients-replica.module';
+import { OrderInvoicingModule } from '../order-invoicing/order-invoicing.module';
 
 @Global()
 @Module({
@@ -15,7 +16,8 @@ import { ClientsReplicaModule } from '../clients-replica/clients-replica.module'
         UsersEmployeesEventsModule,
         ProductsReplicaModule,
         LotsReplicaModule,
-        ClientsReplicaModule
+        ClientsReplicaModule,
+        OrderInvoicingModule
 
     ],
     providers: [KafkaProducerService, KafkaConsumerService, KafkaListenersOrchestrator],

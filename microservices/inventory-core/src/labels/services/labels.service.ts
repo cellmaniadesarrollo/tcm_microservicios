@@ -71,11 +71,12 @@ export class LabelsService {
         const userIds = [...new Set(lots.map((l) => l.createdById))];
 
         const [models, suppliers, users] = await Promise.all([
-            // Primer modelo compatible por orden alfabético (verificar nombres de columnas contra devices-replica)
+            // Todos los modelos compatibles, ordenados alfabéticamente y separados por coma
             em.query(
-                `SELECT pm.product_id AS "productId", MIN(m.models_name) AS name
-                   FROM product_models pm JOIN models m ON m.models_id = pm.model_id
-                  WHERE pm.product_id = ANY($1::uuid[]) GROUP BY pm.product_id`,
+                `SELECT pm.product_id AS "productId",
+            STRING_AGG(DISTINCT m.models_name, ', ' ORDER BY m.models_name) AS name
+            FROM product_models pm JOIN models m ON m.models_id = pm.model_id
+            WHERE pm.product_id = ANY($1::uuid[]) GROUP BY pm.product_id`,
                 [productIds],
             ) as Promise<Array<{ productId: string; name: string }>>,
             originIds.length
@@ -103,12 +104,17 @@ export class LabelsService {
                 const supplierName = lot.originId ? supplierByLine.get(lot.originId) ?? '' : '';
                 const initial = supplierName.trim() ? [...supplierName.trim()][0].toUpperCase() : '';
                 const date = dayFmt.format(lot.createdAt);
+
+                const salePrice = Number(lot.salePrice);
+                const installationPrice = p.installationPrice != null ? Number(p.installationPrice) : 0;
+                const totalPrice = Math.round((salePrice + installationPrice) * 100) / 100;
+
                 const label: LabelBase = {
                     topText1: modelByProduct.get(lot.productId) ?? '-',      // (asumido) '-' si no tiene modelos
                     topText2: [p.productName?.name, p.quality?.name].filter(Boolean).join(' '),
                     bottomText1: `${sku} - ${lot.code}`,
                     qrText: `S:${sku},BT:${lot.code},F:${date},P:${initial},B:true,U:${userById.get(lot.createdById) ?? ''},FA:${billable}`,
-                    price: Number(lot.salePrice),
+                    price: totalPrice,
                     iva: !lot.priceIncludesTax,
                     f: billable,
                 };
