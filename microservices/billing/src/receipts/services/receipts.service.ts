@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { DiscountInput, DiscountsService } from '../../discounts/services/discounts.service';
 import { CreateReceiptDto } from '../dto/create-receipt.dto';
 import { Receipt } from '../entities/receipt.entity';
@@ -12,6 +12,7 @@ import { NotFoundException } from '@nestjs/common';
 import { CreateReturnDto } from '../dto/create-return.dto';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
 import { PointsService } from '../../points/services/points.service';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
 const TOPIC_RECEIPT_CREATED = 'ms.billing.receipt.created';
 
@@ -58,8 +59,11 @@ export class ReceiptsService {
 
   /** Pide imprimir un recibo recién creado. Nunca lanza. */
   private async publishPrint(r: Receipt) {
+    console.log('publishPrint', { autoPrint: r.autoPrint, kind: r.kind, lines: r.lines?.length });
     if (!r.autoPrint || r.kind !== 'RECIBO') return;
     try {
+      const openBoxItems = await this.openBoxItems(r); // NUEVO
+
       await this.kafka.emit(
         TOPIC_RECEIPT_CREATED,
         'billing.receipt.created',
@@ -80,6 +84,8 @@ export class ReceiptsService {
           totalDiscount: r.totalDiscount,
           total: r.total,
           autoPrint: true,
+          createdByName: r.createdByName,   // NUEVO (vendedor)
+          openBoxItems,                     // NUEVO
           lines: (r.lines ?? []).map((l) => ({
             position: l.position,
             mainCode: l.mainCode,
@@ -96,6 +102,34 @@ export class ReceiptsService {
     } catch (e: any) {
       console.warn(`publishPrint falló: ${e?.message}`);
     }
+  }
+
+  /** Líneas del recibo cuyo producto tiene calidad OPEN BOX. */
+  private async openBoxItems(r: Receipt) {
+    const lines = r.lines ?? [];
+    const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
+    if (!ids.length) return [];
+
+    const products = await this.ds
+      .getRepository(ProductReplica)
+      .find({ where: { id: In(ids), companyId: r.companyId } });
+      console.log('OPENBOX check', {
+        ids,
+        products: products.map((p) => ({ id: p.id, q: p.qualityName })),
+      });
+    const openBoxIds = new Set(
+      products
+        .filter((p) => p.qualityName?.trim().toUpperCase() === 'OPEN BOX')
+        .map((p) => p.id),
+    );
+
+    return lines
+      .filter((l) => l.productId && openBoxIds.has(l.productId))
+      .map((l) => ({
+        description: l.description,
+        mainCode: l.mainCode,
+        total: Number(l.lineTotal),
+      }));
   }
 
   private present(r: Receipt, replayed: boolean) {
