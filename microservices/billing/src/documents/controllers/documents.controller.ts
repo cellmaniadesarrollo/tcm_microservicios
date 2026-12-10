@@ -4,6 +4,7 @@ import { InternalAuthInterceptor } from '../../interceptors/internal-auth.interc
 import { DocumentsService } from '../services/documents.service';
 import { SigningService } from '../services/signing.service';
 import { SriSubmissionService } from '../services/sri-submission.service';
+import { RidePdfService } from '../services/ride-pdf.service';
 
 @Controller()
 @UseInterceptors(InternalAuthInterceptor)
@@ -14,6 +15,7 @@ export class DocumentsController {
     private readonly service: DocumentsService,
     private readonly signing: SigningService,
     private readonly submission: SriSubmissionService,
+    private readonly ridePdf: RidePdfService,
   ) {}
 
   @MessagePattern({ cmd: 'preview_document_xml' })
@@ -49,5 +51,10 @@ export class DocumentsController {
       this.log.error(`Falló el envío al SRI: ${e?.message}`, e?.stack);
       throw e;
     }
+  }
+
+  @MessagePattern({ cmd: 'get_document_pdf' })
+  pdf(@Payload() d: any) {
+    return this.ridePdf.generate(d.user.companyId, d.documentId);
   }
 }

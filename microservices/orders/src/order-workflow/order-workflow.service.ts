@@ -4019,12 +4019,12 @@ export class OrderWorkflowService {
     user: { userId: string; companyId: string; branchId: string },
   ) {
     const score = Number(dto.score);
-    if (!Number.isInteger(score) || score < 1 || score > 10) {
-      throw new RpcException(new BadRequestException('El puntaje debe ser un entero de 1 a 10'));
+    if (!Number.isInteger(score) || score < 1 || score > 4) {
+      throw new RpcException(new BadRequestException('El puntaje debe ser un entero de 1 a 4'));
     }
     const note = dto.note?.trim() || null;
-    if (score <= 5 && !note) {
-      throw new RpcException(new BadRequestException('Con puntaje de 5 o menos la nota es obligatoria'));
+    if (score <= 2 && !note) {
+      throw new RpcException(new BadRequestException('Con puntaje de 2 o menos la nota es obligatoria'));
     }
     const tags = [...new Set((dto.workingTags ?? []).map((t) => String(t).trim()).filter(Boolean))].slice(0, 30);
 
@@ -4065,7 +4065,7 @@ export class OrderWorkflowService {
         }),
       );
 
-      const observation = `Revisión técnica: ${score}/10${note ? ` - ${note}` : ''}`;
+      const observation = `Revisión técnica: ${score}/4${note ? ` - ${note}` : ''}`;
       const change = await this.applyStatusChange(manager, order, this.ESTADO_BODEGA, observation, user);
 
       return { orderId: order.id, observation, ...change };

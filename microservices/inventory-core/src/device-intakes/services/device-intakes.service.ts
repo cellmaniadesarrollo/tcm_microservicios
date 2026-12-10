@@ -149,13 +149,19 @@ export class DeviceIntakesService {
             if (productByKey.has(key)) continue;
             productByKey.set(
                 key,
-                await this.resolver.resolve(companyId, userId, { ...w, modelId: dto.deviceModelId, usageIds: dto.usageIds }),
+                await this.resolver.resolve(companyId, userId, {
+                    ...w,
+                    modelId: dto.deviceModelId,
+                    usageIds: dto.usageIds,
+                    attachModelImage: dto.mode === IntakeMode.FULL,
+                }),
             );
         }
 
         let outboxIds: string[] = [];
         let intakeId = '';
         let createdItems: CreatedIntakeItem[] = [];
+        let photosToAttach: { productId: string; photoKey: string }[] = [];
 
         try {
             await this.dataSource.transaction(async (em) => {
@@ -263,6 +269,11 @@ export class DeviceIntakesService {
                     return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
                 });
 
+                // Fotos de piezas con stock: se copian al producto después del commit
+                photosToAttach = entries
+                    .filter((e) => !!e.photoKey)
+                    .map((e) => ({ productId: byRef.get(e.lineRef)!.productId, photoKey: e.photoKey! }));
+
                 // Malos, y buenos sin stock (marco, bandeja SIM, o partes en modo FULL): solo se registran
                 parts
                     .filter((p) => p.c.condition === ComponentCondition.BAD || !stockable.includes(p))
@@ -308,6 +319,12 @@ export class DeviceIntakesService {
         }
 
         void this.outbox.dispatchNow(outboxIds);
+
+        // Fuera de la transacción y secuencial: si dos piezas comparten producto, solo la primera foto se usa
+        for (const p of photosToAttach) {
+            await this.resolver.attachIntakePhotoIfMissing(p.productId, p.photoKey, companyId, userId);
+        }
+
         return { ok: true, intakeId, replayed: false, items: createdItems };
     }
 

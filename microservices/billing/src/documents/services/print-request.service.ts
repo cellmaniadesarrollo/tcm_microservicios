@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
 import { SriDocument } from '../../sri-documents/entities/sri-document.entity';
 import { Receipt } from '../../receipts/entities/receipt.entity';
 import { formatReceiptNumber } from '../../receipts/helpers/receipt-number.helper';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
 const TOPIC_PRINT = 'ms.billing.document.print';
 
@@ -45,6 +46,30 @@ export class PrintRequestService {
     };
   }
 
+  /** Líneas del recibo cuyo producto tiene calidad OPEN BOX. */
+  private async openBoxItems(r: Receipt) {
+    const lines = r.lines ?? [];
+    const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
+    if (!ids.length) return [];
+
+    const products = await this.ds
+      .getRepository(ProductReplica)
+      .find({ where: { id: In(ids), companyId: r.companyId } });
+    const openBoxIds = new Set(
+      products
+        .filter((p) => p.qualityName?.trim().toUpperCase() === 'OPEN BOX')
+        .map((p) => p.id),
+    );
+
+    return lines
+      .filter((l) => l.productId && openBoxIds.has(l.productId))
+      .map((l) => ({
+        description: l.description,
+        mainCode: l.mainCode,
+        total: Number(l.lineTotal),
+      }));
+  }
+
   private async receiptEvent(companyId: string, id: string) {
     const r = await this.ds.getRepository(Receipt).findOne({
       where: { id, companyId },
@@ -54,6 +79,9 @@ export class PrintRequestService {
     if (!r) throw new NotFoundException('Recibo no encontrado.');
     if (r.kind !== 'RECIBO' || r.statusCode !== 'EMITIDO')
       throw new BadRequestException('Solo se imprimen recibos emitidos.');
+
+    const openBoxItems = await this.openBoxItems(r);
+
     return {
       id: r.id,
       documentId: r.id,
@@ -67,6 +95,8 @@ export class PrintRequestService {
       paymentMethod: r.paymentMethod,
       subtotal: r.subtotal,
       total: r.total,
+      createdByName: r.createdByName, // vendedor para la garantía
+      openBoxItems,                   // garantía OPEN BOX
       lines: r.lines.map((l) => ({
         position: l.position,
         mainCode: l.mainCode,

@@ -15,6 +15,7 @@ import { BroadcastModule } from '../broadcast/broadcast.module';
 import { KafkaModule } from '../kafka/kafka.module';
 import { PrintRequestService } from './services/print-request.service';
 import { PointsModule } from '../points/points.module';
+import { RidePdfService } from './services/ride-pdf.service';
 import { OrderInvoiceReporter } from '../order-invoicing/services/order-invoice.reporter';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { OrderInvoicingModule } from '../order-invoicing/order-invoicing.module';
@@ -44,7 +45,7 @@ import { OrderInvoiceReporterModule } from '../order-invoicing/order-invoice-rep
   controllers: [DocumentsController],
   providers: [
     DocumentsService, DocumentMapper, SriXmlRenderer, SigningService, SriClientService,
-    SriSubmissionService, StockClientService, StockReconcileCron, PrintRequestService,
+    SriSubmissionService, StockClientService, StockReconcileCron, PrintRequestService, RidePdfService,
   ],
   exports: [DocumentsService, SigningService, SriSubmissionService, StockClientService, PrintRequestService],
 })
