@@ -97,7 +97,7 @@ export class OrderInvoiceBuilder {
                 if (d.installation_price != null && Number(d.installation_price) > 0) {
                     add({
                         mainCode: svc.labor.code,
-                        description: `INSTALACIÓN ${d.product_name ?? d.sku ?? ''}`.trim(),
+                        description: `MANO DE OBRA ${d.product_name ?? d.sku ?? ''}`.trim(),
                         quantity: 1, priceWithTax: Number(d.installation_price), taxed: true,
                     });
                 }
