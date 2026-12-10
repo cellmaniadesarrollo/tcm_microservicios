@@ -266,19 +266,7 @@ export class SriDocumentsService {
     return { items };
   }
 
-  // Filtro opcional por tipo de documento (01 factura, 04 NC, 05 ND)
-  async list(companyId: string, documentTypeCode?: string) {
-    const items = await this.ds.getRepository(SriDocument).find({
-      where: { companyId, ...(documentTypeCode ? { documentTypeCode } : {}) },
-      relations: { lines: true },
-      order: { createdAt: 'DESC', lines: { position: 'ASC' } },
-      take: 100,
-    });
-    // no se devuelven los XML en el listado
-    return {
-      items: items.map(({ xmlUnsigned, xmlSigned, xmlAuthorized, ...rest }) => rest),
-    };
-  }
+
 
   async findOne(companyId: string, id: string) {
     const doc = await this.ds.getRepository(SriDocument).findOne({

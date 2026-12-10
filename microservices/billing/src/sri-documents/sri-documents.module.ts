@@ -20,6 +20,7 @@ import { CreditNotesService } from './services/credit-notes.service';
 import { SriEmissionService } from './services/sri-emission.service';
 import { VatRatesService } from './services/vat-rates.service';
 import { PointsModule } from '../points/points.module';
+import { SriDocumentsQueryService } from './services/sri-documents-query.service';
 
 @Module({
   imports: [
@@ -43,10 +44,13 @@ import { PointsModule } from '../points/points.module';
   providers: [
     SriSequenceService,
     SriDocumentsService,
+    SriDocumentsQueryService,
     CreditNotesService,
     SriEmissionService,
     VatRatesService,
   ],
-  exports: [SriDocumentsService, SriEmissionService, VatRatesService],
+  exports: [SriDocumentsService, SriEmissionService, VatRatesService,
+    SriDocumentsQueryService,
+  ],
 })
 export class SriDocumentsModule { }
