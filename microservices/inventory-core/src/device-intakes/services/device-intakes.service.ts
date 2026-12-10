@@ -307,6 +307,8 @@ export class DeviceIntakesService {
                     payload: {
                         orderId: dto.orderId,
                         intakeId,
+                        companyId,
+                        userId,
                         supplierId,
                         imeiStatus: dto.imeiStatus,
                         mode: dto.mode,
