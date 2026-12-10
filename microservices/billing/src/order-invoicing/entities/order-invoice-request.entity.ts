@@ -71,4 +71,8 @@ export class OrderInvoiceRequest {
 
     @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
     updatedAt!: Date;
+
+    @Column({ name: 'sri_document_id', type: 'uuid', nullable: true })
+    @Index('idx_oir_sri_document')
+    sriDocumentId!: string | null;
 }

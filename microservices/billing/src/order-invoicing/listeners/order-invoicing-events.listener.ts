@@ -22,6 +22,6 @@ export class OrderInvoicingEventsListener {
 
     private async handle(eventType: string, data: any) {
         console.log(`🧾 [${eventType}] Orden #${data?.order_id}${data?.is_resend ? ' (reenvío)' : ''}`);
-        //await this.invoicing.process(data);
+        await this.invoicing.process(data);   // ← antes: register
     }
 }

@@ -11,16 +11,8 @@ import { OrderInvoicingModule } from '../order-invoicing/order-invoicing.module'
 
 @Global()
 @Module({
-    imports: [
-        CompaniesModule,
-        UsersEmployeesEventsModule,
-        ProductsReplicaModule,
-        LotsReplicaModule,
-        ClientsReplicaModule,
-        OrderInvoicingModule
 
-    ],
-    providers: [KafkaProducerService, KafkaConsumerService, KafkaListenersOrchestrator],
+    providers: [KafkaProducerService, KafkaConsumerService],
     exports: [KafkaProducerService, KafkaConsumerService],
 })
 export class KafkaModule { }

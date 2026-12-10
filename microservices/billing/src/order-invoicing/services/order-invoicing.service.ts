@@ -1,8 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { InvoiceEmissionRequestedDto } from '../dto/invoice-emission-requested.dto';
 import { InvoiceRequestStatus, OrderInvoiceRequest } from '../entities/order-invoice-request.entity';
+import {
+    DocumentLinkSource,
+    SriDocumentLink,
+} from '../../sri-documents/entities/sri-document-link.entity'; // ajusta la ruta si aplica
+import { SriDocument } from '../../sri-documents/entities/sri-document.entity';
+import { OrderInvoiceBuilder } from './order-invoice.builder';
+import { SriDocumentsService } from '../../sri-documents/services/sri-documents.service';
+import { SriEmissionService } from '../../sri-documents/services/sri-emission.service';
+import { OrderInvoiceReporter } from './order-invoice.reporter';
 
 @Injectable()
 export class OrderInvoicingService {
@@ -10,6 +19,12 @@ export class OrderInvoicingService {
 
     constructor(
         @InjectRepository(OrderInvoiceRequest) private readonly repo: Repository<OrderInvoiceRequest>,
+        @InjectRepository(SriDocumentLink) private readonly links: Repository<SriDocumentLink>,
+        @InjectRepository(SriDocument) private readonly docs: Repository<SriDocument>,
+        private readonly builder: OrderInvoiceBuilder,
+        private readonly documents: SriDocumentsService,
+        private readonly emission: SriEmissionService,
+        private readonly reporter: OrderInvoiceReporter,
     ) { }
 
     async register(dto: InvoiceEmissionRequestedDto): Promise<OrderInvoiceRequest | null> {
@@ -60,5 +75,65 @@ export class OrderInvoicingService {
             details: dto.details ?? [],
             rawPayload: dto,
         };
+    }
+
+    async process(dto: InvoiceEmissionRequestedDto): Promise<void> {
+        const req = await this.register(dto);
+        if (!req) return;
+
+        try {
+            const link = await this.links.findOne({
+                where: {
+                    companyId: dto.company_id,
+                    source: DocumentLinkSource.ORDERS,
+                    sourceId: String(dto.order_id),
+                },
+            });
+
+            if (!link) {
+                const invoice = await this.builder.build(dto);
+                const doc: any = await this.documents.createInvoice(dto.company_id, dto.user_id, invoice, {
+                    skipStock: true,
+                    link: { source: DocumentLinkSource.ORDERS, sourceId: String(dto.order_id) },
+                });
+                await this.repo.update(
+                    { orderId: dto.order_id },
+                    {
+                        sriDocumentId: doc.id,
+                        status: InvoiceRequestStatus.PROCESSING,
+                        errorMessage: null,
+                    },
+                );
+                return;
+            }
+
+            // Ya existe la factura: se continúa según su estado
+            const doc = await this.docs.findOneOrFail({
+                where: { id: link.documentId, companyId: dto.company_id },
+            });
+            await this.repo.update({ orderId: dto.order_id }, { sriDocumentId: doc.id });
+
+            switch (doc.statusCode) {
+                case 'AUT': // vuelve a avisar: corrige el caso "autorizada pero órdenes no se enteró"
+                    await this.reporter.reportResult(doc.id);
+                    break;
+                case 'DEVUELTO':
+                case 'NAT': {
+                    const buyer = await this.builder.resolveBuyer(dto.company_id, dto.emisor_id);
+                    await this.documents.correct(dto.company_id, doc.id, buyer);
+                    break;
+                }
+                default: // BORRADOR, FIRMADO, RECIBIDO, PPR
+                    await this.emission.retry(dto.company_id, doc.id);
+            }
+        } catch (e: any) {
+            // 4xx = error de negocio: reintentar no lo arregla
+            if (e instanceof HttpException && e.getStatus() < 500) {
+                this.logger.error(`Orden ${dto.order_id}: ${e.message}`);
+                await this.reporter.reportFailure(dto.order_id, e.message);
+                return;
+            }
+            throw e; // transitorio: el consumer reintenta y el clientRequestId evita duplicar
+        }
     }
 }

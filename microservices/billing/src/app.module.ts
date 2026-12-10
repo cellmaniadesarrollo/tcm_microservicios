@@ -24,6 +24,8 @@ import { DocumentsModule } from './documents/documents.module';
 import { ServicesCatalogModule } from './services-catalog/services-catalog.module';
 import { PointsModule } from './points/points.module';
 import { OrderInvoicingModule } from './order-invoicing/order-invoicing.module';
+import { KafkaListenersModule } from './kafka/kafka-listeners.module';
+import { OrderInvoiceReporterModule } from './order-invoicing/order-invoice-reporter.module';
 
 @Module({
   imports: [
@@ -45,6 +47,7 @@ import { OrderInvoicingModule } from './order-invoicing/order-invoicing.module';
     // Infraestructura
     HealthModule,
     KafkaModule,
+    KafkaListenersModule,
     AwsS3Module,
     // AuditLogModule,
 
@@ -68,6 +71,7 @@ import { OrderInvoicingModule } from './order-invoicing/order-invoicing.module';
     ServicesCatalogModule,
     PointsModule,
     OrderInvoicingModule,
+    OrderInvoiceReporterModule
   ],
 })
 export class AppModule { }
