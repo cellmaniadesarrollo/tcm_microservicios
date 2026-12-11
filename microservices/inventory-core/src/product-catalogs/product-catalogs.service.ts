@@ -52,6 +52,7 @@ export interface PartRequestFormOptions {
     kinds: SelectOption[];
     usages: UsageOption[];
 }
+const toUpperTrim = (v?: string) => v?.trim().toUpperCase();
 @Injectable()
 export class ProductCatalogsService implements OnApplicationBootstrap {
     private readonly logger = new Logger(ProductCatalogsService.name);
@@ -207,21 +208,47 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
         return rows.map((r) => ({ id: Number(r.id), name: r.name }));
     }
 
+
+
     async createCatalogItem(catalog: string, companyId: string, dto: any) {
         const cfg = CATALOGS[catalog as CatalogKey];
         if (!cfg) throw new BadRequestException('Catálogo inválido');
 
         let data: Record<string, any>;
         switch (catalog as CatalogKey) {
-            case 'types': data = { kind: dto.kind, code: dto.code, name: dto.name.trim() }; break;
-            case 'colors': data = { name: dto.name.trim(), hex: dto.hex?.toUpperCase() ?? null }; break;
-            case 'qualities': data = { code: dto.code, name: dto.name.trim(), isSystem: false }; break;
+            case 'types':
+                data = {
+                    kind: dto.kind,
+                    code: toUpperTrim(dto.code),
+                    name: toUpperTrim(dto.name),
+                };
+                break;
+            case 'colors':
+                data = {
+                    name: toUpperTrim(dto.name),
+                    hex: dto.hex ? dto.hex.trim().toUpperCase() : null,
+                };
+                break;
+            case 'qualities':
+                data = {
+                    code: toUpperTrim(dto.code),
+                    name: toUpperTrim(dto.name),
+                    isSystem: false,
+                };
+                break;
             case 'names': {
-                const name = cleanDisplayName(dto.name);
+                const name = cleanDisplayName(dto.name).toUpperCase();
                 data = { name, normalizedKey: normalizeNameKey(name) };
                 break;
             }
-            case 'usages': data = { code: dto.code, name: dto.name.trim(), area: dto.area, isSystem: false }; break;
+            case 'usages':
+                data = {
+                    code: toUpperTrim(dto.code),
+                    name: toUpperTrim(dto.name),
+                    area: dto.area,
+                    isSystem: false,
+                };
+                break;
         }
 
         const repo = this.dataSource.getRepository(cfg.entity);
