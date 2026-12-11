@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { DataSource, EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { CompanyReplica } from '../companies/entities/company-replica.entity';
@@ -18,7 +18,18 @@ import { cleanDisplayName, normalizeNameKey } from '../common/helpers/normalize-
 import { ProductName } from './entities/product-name.entity';
 import { WarehouseArea } from '../products/enums/product.enums';
 import { ProductUsage } from './entities/product-usage.entity';
+import { Product } from '../products/entities/product.entity';
+import { ProductUsageLink } from '../products/entities/product-usage-link.entity';
 
+type CatalogKey = 'types' | 'colors' | 'qualities' | 'names' | 'usages';
+
+const CATALOGS: Record<CatalogKey, { entity: EntityTarget<any>; label: string; productFk?: keyof Product }> = {
+    types: { entity: ProductType, label: 'tipo', productFk: 'productTypeId' },
+    colors: { entity: Color, label: 'color', productFk: 'colorId' },
+    qualities: { entity: Quality, label: 'calidad', productFk: 'qualityId' },
+    names: { entity: ProductName, label: 'nombre', productFk: 'productNameId' },
+    usages: { entity: ProductUsage, label: 'uso' }, // se valida por product_usage_links
+};
 /** Clave del advisory lock: evita que varias instancias siembren a la vez. */
 const SEED_LOCK_KEY = 730_100_1;
 const INSERT_CHUNK = 500;
@@ -194,5 +205,58 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
 
         const rows = await qb.getRawMany<{ id: number | string; name: string }>();
         return rows.map((r) => ({ id: Number(r.id), name: r.name }));
+    }
+
+    async createCatalogItem(catalog: string, companyId: string, dto: any) {
+        const cfg = CATALOGS[catalog as CatalogKey];
+        if (!cfg) throw new BadRequestException('Catálogo inválido');
+
+        let data: Record<string, any>;
+        switch (catalog as CatalogKey) {
+            case 'types': data = { kind: dto.kind, code: dto.code, name: dto.name.trim() }; break;
+            case 'colors': data = { name: dto.name.trim(), hex: dto.hex?.toUpperCase() ?? null }; break;
+            case 'qualities': data = { code: dto.code, name: dto.name.trim(), isSystem: false }; break;
+            case 'names': {
+                const name = cleanDisplayName(dto.name);
+                data = { name, normalizedKey: normalizeNameKey(name) };
+                break;
+            }
+            case 'usages': data = { code: dto.code, name: dto.name.trim(), area: dto.area, isSystem: false }; break;
+        }
+
+        const repo = this.dataSource.getRepository(cfg.entity);
+        try {
+            return await repo.save(repo.create({ ...data, companyId }));
+        } catch (e: any) {
+            if (e?.code === '23505') throw new ConflictException(`Ya existe ese ${cfg.label} (código o nombre repetido)`);
+            throw e;
+        }
+    }
+
+    async deleteCatalogItem(catalog: string, companyId: string, id: string) {
+        const cfg = CATALOGS[catalog as CatalogKey];
+        if (!cfg) throw new BadRequestException('Catálogo inválido');
+
+        const repo = this.dataSource.getRepository(cfg.entity);
+        const item = await repo.findOne({ where: { id, companyId } });
+        if (!item) throw new NotFoundException(`No se encontró el ${cfg.label}`);
+        if ((item as any).isSystem) {
+            throw new ConflictException(`El ${cfg.label} es del sistema y no se puede eliminar`);
+        }
+
+        const inUse = cfg.productFk
+            ? await this.dataSource.getRepository(Product).exist({ where: { companyId, [cfg.productFk]: id } as any })
+            : await this.dataSource.getRepository(ProductUsageLink).exist({ where: { usageId: id } as any });
+
+        const inUseMsg = `El ${cfg.label} está en uso por productos. Desactívalo en lugar de eliminarlo.`;
+        if (inUse) throw new ConflictException(inUseMsg);
+
+        try {
+            await repo.delete({ id, companyId });
+        } catch (e: any) {
+            if (e?.code === '23503') throw new ConflictException(inUseMsg); // carrera: alguien lo usó justo ahora
+            throw e;
+        }
+        return { id, deleted: true };
     }
 }

@@ -3,6 +3,7 @@ import {
   ParseUUIDPipe, Patch, Post, Put, Query, Req, Body,
   ValidationPipe,
   DefaultValuePipe,
+  ParseEnumPipe,
 } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -16,8 +17,12 @@ import { parseAndProcessMultipart } from '../common/helpers/multipart-request.he
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
 import { UpdateProductGatewayDto } from './dto/update-product-gateway.dto';
 import { SearchSaleProductsQueryDto } from './dto/search-sale-products-query.dto';
+import { CreateColorDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto } from './dto/create-catalog.dto';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB por imagen ya convertida a WebP
+export enum CatalogKey { TYPES = 'types', COLORS = 'colors', QUALITIES = 'qualities', NAMES = 'names', USAGES = 'usages' }
+
+const vp = () => new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
 
 @Controller('inventory-core')
 @Auth()
@@ -184,5 +189,36 @@ export class InventoryCoreController {
   ) {
     console.log('USUARIO:', this.ctx(user));
     return this.inventoryCoreService.searchSaleProducts(query, this.ctx(user));
+  }
+  // ───────────── Catálogos ─────────────
+
+  @Post('catalogs/types')
+  createType(@Body(vp()) dto: CreateProductTypeDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.TYPES, dto, this.ctx(user));
+  }
+  @Post('catalogs/colors')
+  createColor(@Body(vp()) dto: CreateColorDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.COLORS, dto, this.ctx(user));
+  }
+  @Post('catalogs/qualities')
+  createQuality(@Body(vp()) dto: CreateQualityDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.QUALITIES, dto, this.ctx(user));
+  }
+  @Post('catalogs/names')
+  createName(@Body(vp()) dto: CreateProductNameDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.NAMES, dto, this.ctx(user));
+  }
+  @Post('catalogs/usages')
+  createUsage(@Body(vp()) dto: CreateProductUsageDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.USAGES, dto, this.ctx(user));
+  }
+
+  @Delete('catalogs/:catalog/:id')
+  deleteCatalogItem(
+    @Param('catalog', new ParseEnumPipe(CatalogKey)) catalog: CatalogKey,
+    @Param('id', ParseUUIDPipe) id: string,
+    @User() user: any,
+  ) {
+    return this.inventoryCoreService.deleteCatalogItem(catalog, id, this.ctx(user));
   }
 }
