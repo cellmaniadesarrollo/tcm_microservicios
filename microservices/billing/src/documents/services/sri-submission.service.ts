@@ -12,6 +12,7 @@ import { SriClientService, SriMessage } from './sri-client.service';
 import { StockClientService } from './stock-client.service';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
 import { PointsService } from '../../points/services/points.service';
+import { OrderInvoiceReporter } from '../../order-invoicing/services/order-invoice.reporter';
 
 const ST = {
   RECEIVED: 'RECIBIDO',
@@ -47,7 +48,8 @@ export class SriSubmissionService {
     private readonly broadcast: BroadcastService,
     private readonly kafka: KafkaProducerService,
     private readonly points: PointsService,
-  ) {}
+    private readonly orderReporter: OrderInvoiceReporter,
+  ) { }
 
   /** Relee el documento ya guardado y avisa a la lista en vivo. Nunca lanza. */
   private async notify(companyId: string, id: string) {
@@ -209,6 +211,7 @@ export class SriSubmissionService {
           { statusCode: ST.RETURNED, ...errorFields(rec.messages) },
         );
         await this.notify(companyId, doc.id);
+        void this.orderReporter.reportResult(doc.id); // 1) DEVUELTO
         this.logger.warn(`Documento ${doc.id} DEVUELTO: ${JSON.stringify(rec.messages)}`);
         return { id: doc.id, statusCode: ST.RETURNED, messages: rec.messages };
       }
@@ -254,6 +257,7 @@ export class SriSubmissionService {
         if (doc.documentTypeCode === '04') await this.stock.returnCreditNote(companyId, doc.id);
         await this.applyPoints(companyId, doc.id);
         await this.publishAuthorized(companyId, doc.id); // NUEVO
+        void this.orderReporter.reportResult(doc.id); // 2) AUTORIZADO
         this.logger.log(`Documento ${doc.id} AUTORIZADO (${a.number})`);
         return { id: doc.id, statusCode: ST.AUTHORIZED, authorizationNumber: a.number };
       }
@@ -266,6 +270,7 @@ export class SriSubmissionService {
         await repo.update({ id: doc.id, companyId }, { stockState: 'NONE' });
       await this.stock.giveBack(companyId, doc.id);
       await this.notify(companyId, doc.id);
+      void this.orderReporter.reportResult(doc.id); // 3) NAT
       this.logger.warn(`Documento ${doc.id} NO AUTORIZADO: ${JSON.stringify(a.messages)}`);
       return { id: doc.id, statusCode: ST.NOT_AUTHORIZED, messages: a.messages };
     }

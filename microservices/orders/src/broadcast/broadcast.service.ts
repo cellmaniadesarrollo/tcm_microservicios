@@ -9,6 +9,8 @@ const TOPICS = {
   // Solicitudes sobre asignaciones origin = 'inventory-core' (el legacy NO consume este topic)
   SPARE_CANCELLATION_REQUESTED_CORE: 'ms.inventory.core.spare.cancellation.requested',
   INVOICE_EMISSION_REQUESTED: 'ms.order.invoice.emission.requested',
+  // Facturas de asignaciones inventory-core (lo consume el ms de billing)
+  INVOICE_EMISSION_REQUESTED_CORE: 'ms.order.core.invoice.emission.requested',
 } as const;
 
 @Injectable()
@@ -84,15 +86,20 @@ export class BroadcastService {
     if (!ok) throw new Error(`No se pudo publicar la solicitud de cancelación ${request.request_id}`);
   }
 
-  async publishInvoiceEmissionRequested(payload: {
-    order_id: number;
-    [key: string]: any;
-  }): Promise<void> {
-    await this.kafkaProducer.emit(
-      TOPICS.INVOICE_EMISSION_REQUESTED,
+  async publishInvoiceEmissionRequested(
+    payload: { order_id: number;[key: string]: any },
+    origin: string = 'legacy',
+  ): Promise<void> {
+    const topic = origin === 'inventory-core'
+      ? TOPICS.INVOICE_EMISSION_REQUESTED_CORE
+      : TOPICS.INVOICE_EMISSION_REQUESTED;
+
+    const ok = await this.kafkaProducer.emit(
+      topic,
       'INVOICE_EMISSION_REQUESTED',
       payload,
       payload.order_id?.toString(),
     );
+    if (!ok) throw new Error(`No se pudo publicar la factura de la orden ${payload.order_id}`);
   }
 }

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { DataSource, In } from 'typeorm';
+import { BranchReplica } from '../../companies/entities/branch-replica.entity';
 import { StockUnitSerial } from '../../stock/entities/stock-unit-serial.entity';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import {
@@ -99,7 +100,7 @@ export class ProductDetailQuery {
             // Equipos más recientes
             isSerial
                 ? this.dataSource.query(
-                    `SELECT u.id, u.status, u.serial, u.created_at AS "createdAt", l.code AS "lotCode"
+                    `SELECT u.id, u.status, u.serial, u.branch_id AS "branchId", u.created_at AS "createdAt", l.code AS "lotCode"
                  FROM stock_units u JOIN lots l ON l.id = u.lot_id
                  WHERE u.company_id = $1 AND u.product_id = $2
                  ORDER BY u.created_at DESC
@@ -131,6 +132,19 @@ export class ProductDetailQuery {
             })
             : [];
 
+        // Saldos por lote y sucursal (solo donde hay existencias)
+        const balanceRows: any[] = await this.dataSource.query(
+            `SELECT lot_id AS "lotId", branch_id AS "branchId", on_hand AS "onHand", reserved
+               FROM stock_balances
+              WHERE company_id = $1 AND product_id = $2 AND on_hand > 0`,
+            [companyId, id],
+        );
+        const branchIds = [...new Set<string>([...balanceRows, ...shownUnits].map((r: any) => r.branchId))];
+        const branches = branchIds.length
+            ? await this.dataSource.getRepository(BranchReplica).find({ where: { id: In(branchIds) } })
+            : [];
+        const branchNames = new Map(branches.map((b) => [b.id, b.name] as [string, string]));
+
         return {
             product,
             images,
@@ -141,6 +155,8 @@ export class ProductDetailQuery {
             unitRows,
             serialRows,
             movementRows,
+            balanceRows,
+            branchNames,
         };
     }
 }

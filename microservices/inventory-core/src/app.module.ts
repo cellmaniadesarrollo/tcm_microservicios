@@ -43,15 +43,19 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
     }),
 
     // 1. Módulos de infraestructura y bases fundacionales PRIMERO
+
     HealthModule,
     KafkaModule,
+
     AwsS3Module,
     AuditLogModule,
 
     // 2. Módulos de dominio principal / entidades raíz (¡Aquí debe estar CompaniesModule antes que los demás!)
+
     CompaniesModule,
-    UsersEmployeesEventsModule,
     DevicesReplicaModule,
+    UsersEmployeesEventsModule,
+
 
     // 3. Módulos de negocio / catálogos que dependen de las entidades raíz
     ProductCatalogsModule,

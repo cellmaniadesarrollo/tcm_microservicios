@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, StreamableFile  } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, StreamableFile } from '@nestjs/common';
 import { Auth } from '../common/auth/decorators/auth.decorator';
 import { User } from '../common/auth/decorators/user.decorator';
 import { CreateInvoiceGatewayDto } from './dto/create-invoice-gateway.dto';
@@ -7,19 +7,20 @@ import { Groups } from '../common/auth/decorators/groups.decorator';
 import { CorrectInvoiceGatewayDto } from './dto/correct-invoice-gateway.dto';
 import { CreateCreditNoteGatewayDto } from './dto/create-credit-note-gateway.dto';
 import { from, lastValueFrom } from 'rxjs';
+import { ListDocumentsQueryDto } from './dto/list-sri-documents-query.dto';
 
 @Controller('sri-invoices')
 @Auth()
 export class SriDocumentsController {
-  constructor(private readonly service: SriDocumentsService) {}
+  constructor(private readonly service: SriDocumentsService) { }
 
   private ctx(user: any) {
     return { userId: user.sub, companyId: user.companyId, branchId: user.branchId };
   }
 
   @Get()
-  list(@User() user: any) {
-    return this.service.list(this.ctx(user));
+  list(@User() user: any, @Query() query: ListDocumentsQueryDto) {
+    return this.service.list(this.ctx(user), query);
   }
 
   @Get('vat-rates')
@@ -67,7 +68,7 @@ export class SriDocumentsController {
   createCreditNote(@Body() dto: CreateCreditNoteGatewayDto, @User() user: any) {
     return this.service.createCreditNote(dto, this.ctx(user));
   }
-  
+
   @Post(':id/retry')
   retry(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
     return this.service.retryDocument(id, this.ctx(user));

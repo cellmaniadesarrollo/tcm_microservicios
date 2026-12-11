@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { Brackets, DataSource, In } from 'typeorm';
+import { BranchReplica } from '../../companies/entities/branch-replica.entity';
 import { ProductKind } from '../../common/enums/product-kind.enum';
 import { ProductType } from '../../product-catalogs/entities/product-type.entity';
 import { Quality } from '../../product-catalogs/entities/quality.entity';
@@ -112,7 +113,25 @@ export class ProductListQuery {
                 : Promise.resolve([] as any[]),
         ]);
 
-        return { links, usageLinks, imageUrls, stockRows, lastLotRows };
+        const branchRows: any[] = ids.length
+            ? await this.dataSource.query(
+                `SELECT product_id AS "productId", branch_id AS "branchId",
+                        SUM(on_hand) AS "onHand", SUM(reserved) AS "reserved"
+                   FROM stock_balances
+                  WHERE company_id = $1 AND product_id = ANY($2)
+                  GROUP BY product_id, branch_id
+                 HAVING SUM(on_hand) > 0`,
+                [companyId, ids],
+            )
+            : [];
+        const branches = branchRows.length
+            ? await this.dataSource.getRepository(BranchReplica).find({
+                where: { id: In([...new Set<string>(branchRows.map((r) => r.branchId))]) },
+            })
+            : [];
+        const branchNames = new Map(branches.map((b) => [b.id, b.name] as [string, string]));
+
+        return { links, usageLinks, imageUrls, stockRows, lastLotRows, branchRows, branchNames };
     }
 
     /** Opciones completas de filtros y orden (se envían con `includeFilters`). */
@@ -211,8 +230,8 @@ export class ProductListQuery {
     }
 
     /**
-     * Cada palabra debe coincidir (AND) con alguno de estos campos (OR):
-     * nombre, tipo, SKU, UPC, color, calidad, o marca / modelo / código técnico de un modelo compatible.
+- Cada palabra debe coincidir (AND) con alguno de estos campos (OR):
+- nombre, tipo, SKU, UPC, color, calidad, o marca / modelo / código técnico de un modelo compatible.
      */
     private applySearch(qb: ProductQB, search?: string) {
         tokenize(search).forEach((token, i) => {

@@ -16,6 +16,10 @@ import { KafkaModule } from '../kafka/kafka.module';
 import { PrintRequestService } from './services/print-request.service';
 import { PointsModule } from '../points/points.module';
 import { RidePdfService } from './services/ride-pdf.service';
+import { OrderInvoiceReporter } from '../order-invoicing/services/order-invoice.reporter';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { OrderInvoicingModule } from '../order-invoicing/order-invoicing.module';
+import { OrderInvoiceReporterModule } from '../order-invoicing/order-invoice-reporter.module';
 
 @Module({
   imports: [
@@ -24,6 +28,7 @@ import { RidePdfService } from './services/ride-pdf.service';
     BroadcastModule,
     KafkaModule,
     PointsModule,
+    OrderInvoiceReporterModule,
     ClientsModule.register([
       {
         name: INVENTORY_CORE_CLIENT,
@@ -35,6 +40,7 @@ import { RidePdfService } from './services/ride-pdf.service';
         },
       },
     ]),
+
   ],
   controllers: [DocumentsController],
   providers: [
@@ -43,4 +49,4 @@ import { RidePdfService } from './services/ride-pdf.service';
   ],
   exports: [DocumentsService, SigningService, SriSubmissionService, StockClientService, PrintRequestService],
 })
-export class DocumentsModule {}
+export class DocumentsModule { } 

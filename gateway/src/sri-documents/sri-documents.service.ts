@@ -3,12 +3,14 @@ import { BillingServiceClient } from '../common/microservices/billing-service-cl
 import { CreateInvoiceGatewayDto } from './dto/create-invoice-gateway.dto';
 import { CorrectInvoiceGatewayDto } from './dto/correct-invoice-gateway.dto';
 import { CreateCreditNoteGatewayDto } from './dto/create-credit-note-gateway.dto';
+import { ListDocumentsQueryDto } from './dto/list-sri-documents-query.dto';
+
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
 
 @Injectable()
 export class SriDocumentsService {
-  constructor(private readonly billing: BillingServiceClient) {}
+  constructor(private readonly billing: BillingServiceClient) { }
 
   createInvoice(dto: CreateInvoiceGatewayDto, user: UserCtx) {
     return this.billing.send('create_invoice', { dto, user });
@@ -22,8 +24,8 @@ export class SriDocumentsService {
     return this.billing.send('list_payment_methods', {});
   }
 
-  list(user: UserCtx) {
-    return this.billing.send('list_invoices', { user });
+  list(user: UserCtx, query: ListDocumentsQueryDto) {
+    return this.billing.send('list_invoices', { user, query });
   }
 
   findOne(id: string, user: UserCtx) {
