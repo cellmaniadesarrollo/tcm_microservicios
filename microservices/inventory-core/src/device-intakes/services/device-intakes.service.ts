@@ -391,4 +391,40 @@ export class DeviceIntakesService {
         );
         return { photoKey: key };
     }
+
+    /** Órdenes (de las pedidas) cuyo ingreso ya salió por factura o recibo y no fue devuelto. */
+    async soldStatus(companyId: string, orderIds: number[]): Promise<{ soldOrderIds: number[] }> {
+        const ids = [...new Set((orderIds ?? []).map(Number).filter((n) => Number.isInteger(n)))];
+        if (!ids.length) return { soldOrderIds: [] };
+
+        const rows: Array<{ order_id: number; total: string; sold: string }> = await this.dataSource.query(
+            `WITH intake_lots AS (
+               SELECT d.order_id, i.lot_id
+                 FROM device_intakes d
+                 JOIN device_intake_items i ON i.intake_id = d.id AND i.lot_id IS NOT NULL
+                WHERE d.company_id = $1 AND d.order_id = ANY($2::int[])
+             ),
+             lot_net AS (
+               SELECT m.lot_id, SUM(m.quantity) AS net
+                 FROM stock_movements m
+                WHERE m.company_id = $1
+                  AND m.reference_type IN ('FACTURA', 'RECIBO', 'RETORNO', 'NOTA_CREDITO')
+                  AND m.lot_id IN (SELECT lot_id FROM intake_lots)
+                GROUP BY m.lot_id
+             )
+             SELECT l.order_id,
+                    COUNT(*) AS total,
+                    COUNT(*) FILTER (WHERE n.net < 0) AS sold
+               FROM intake_lots l
+               LEFT JOIN lot_net n ON n.lot_id = l.lot_id
+              GROUP BY l.order_id`,
+            [companyId, ids],
+        );
+
+        return {
+            soldOrderIds: rows
+                .filter((r) => Number(r.total) > 0 && Number(r.sold) === Number(r.total))
+                .map((r) => Number(r.order_id)),
+        };
+    }
 }
