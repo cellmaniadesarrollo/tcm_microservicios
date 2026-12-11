@@ -3,10 +3,17 @@ import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Order } from '../../order-workflow/entities/order.entity';
+import { OrderWorkflowService } from '../../order-workflow/order-workflow.service';
+
+const ESTADO_BODEGA = 9;
+const ESTADO_INVENTARIO = 10;
 
 @Injectable()
 export class DeviceIntakesService {
-    constructor(@InjectRepository(Order) private readonly orderRepo: Repository<Order>) { }
+    constructor(
+        @InjectRepository(Order) private readonly orderRepo: Repository<Order>,
+        private readonly orderWorkflow: OrderWorkflowService,
+    ) { }
 
     /** Datos del equipo de la orden para el ingreso a inventario. No requiere compra ni pago. */
     async getOrderDevice(orderId: number, companyId: string) {
@@ -26,5 +33,35 @@ export class DeviceIntakesService {
             modelId: order.device.model?.models_id ?? null,
             imei: order.device.imeis?.[0]?.imei_number ?? null,
         };
+    }
+
+    /** Evento DEVICE_INTAKE_COMPLETED: pasa la orden de BODEGA (9) a EN INVENTARIO (10). Idempotente. */
+    async markOrderInInventory(data: { orderId?: number; companyId?: string; userId?: string }) {
+        const { orderId, companyId, userId } = data ?? {};
+        if (!orderId || !companyId || !userId) {
+            // Eventos viejos del outbox (sin companyId/userId): no se reintentan
+            console.warn('⚠️ [DeviceIntakes] Evento sin orderId/companyId/userId, se ignora:', data);
+            return;
+        }
+
+        const order = await this.orderRepo.findOne({
+            where: { id: orderId, company_id: companyId },
+            select: ['id', 'current_status_id', 'branch_id'],
+        });
+        if (!order) {
+            console.warn(`⚠️ [DeviceIntakes] Orden ${orderId} no encontrada`);
+            return;
+        }
+        if (order.current_status_id === ESTADO_INVENTARIO) return; // evento repetido
+
+        if (order.current_status_id !== ESTADO_BODEGA) {
+            console.warn(`⚠️ [DeviceIntakes] Orden ${orderId} está en estado ${order.current_status_id}, no en BODEGA; no se cambia`);
+            return;
+        }
+
+        await this.orderWorkflow.changeOrderStatus(
+            { orderId, toStatusId: ESTADO_INVENTARIO, observation: 'Ingreso a inventario completado' },
+            { userId, companyId, branchId: order.branch_id },
+        );
     }
 }

@@ -10,10 +10,11 @@ import { SpareAssignmentsModule } from '../spare-assignments/spare-assignments.m
 import { ReportingHubModule } from '../reporting-hub/reporting-hub.module';
 import { InvoicesModule } from '../invoices/invoices.module';
 import { CatalogsModule } from '../catalogs/catalogs.module';
+import { DeviceIntakesModule } from '../device-intakes/device-intakes.module';
 @Global()
 @Module({
     imports: [CompaniesModule, UsersEmployeesEventsModule, UsersEmployeesEventsModule, CustomersEventsModule,
-        SpareAssignmentsModule, ReportingHubModule, InvoicesModule, CatalogsModule
+        SpareAssignmentsModule, ReportingHubModule, InvoicesModule, CatalogsModule, DeviceIntakesModule
     ],
     providers: [KafkaProducerService, KafkaConsumerService, KafkaListenersOrchestrator],
     exports: [KafkaProducerService, KafkaConsumerService],
