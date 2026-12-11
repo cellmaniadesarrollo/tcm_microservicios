@@ -2,10 +2,10 @@ import { IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class ChangeOrderStatusDto {
   @IsNumber()
-  orderId: number;
+  orderId!: number;
 
   @IsNumber()
-  toStatusId: number;
+  toStatusId!: number;
 
   @IsOptional()
   @IsString()
