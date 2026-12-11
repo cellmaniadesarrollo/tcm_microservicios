@@ -1,10 +1,11 @@
-import { Controller, UseInterceptors } from '@nestjs/common';
+import { Controller, Logger, UseInterceptors } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { InternalAuthInterceptor } from '../../interceptors/internal-auth.interceptor';
 import { CreditNotesService } from '../services/credit-notes.service';
 import { SriDocumentsService } from '../services/sri-documents.service';
 import { SriEmissionService } from '../services/sri-emission.service';
 import { PrintRequestService } from '../../documents/services/print-request.service';
+import { SriDocumentsQueryService } from '../services/sri-documents-query.service';
 
 @Controller()
 @UseInterceptors(InternalAuthInterceptor)
@@ -12,9 +13,10 @@ export class SriDocumentsController {
   constructor(
     private readonly service: SriDocumentsService,
     private readonly creditNotes: CreditNotesService,
+    private readonly queryService: SriDocumentsQueryService,
     private readonly emission: SriEmissionService,
     private readonly printRequests: PrintRequestService,
-  ) {}
+  ) { }
 
   @MessagePattern({ cmd: 'create_invoice' })
   createInvoice(@Payload() d: any) {
@@ -25,10 +27,16 @@ export class SriDocumentsController {
   createCreditNote(@Payload() d: any) {
     return this.creditNotes.create(d.user.companyId, d.user.userId, d.dto);
   }
+  // dentro de la clase
+  private readonly logger = new Logger('InvoicesController'); // o el nombre que quieras
 
   @MessagePattern({ cmd: 'list_invoices' })
   listInvoices(@Payload() d: any) {
-    return this.service.list(d.user.companyId, d.documentTypeCode);
+    this.logger.debug('Payload recibido:', d);
+    // o
+    this.logger.log(JSON.stringify(d, null, 2));
+
+    return this.queryService.list(d.user.companyId, d.query ?? {});
   }
 
   @MessagePattern({ cmd: 'list_vat_rates' })

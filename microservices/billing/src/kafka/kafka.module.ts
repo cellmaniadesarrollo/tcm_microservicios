@@ -7,18 +7,12 @@ import { CompaniesModule } from '../companies/companies.module';
 import { ProductsReplicaModule } from '../products-replica/products-replica.module';
 import { LotsReplicaModule } from '../lots-replica/lots-replica.module';
 import { ClientsReplicaModule } from '../clients-replica/clients-replica.module';
+import { OrderInvoicingModule } from '../order-invoicing/order-invoicing.module';
 
 @Global()
 @Module({
-    imports: [
-        CompaniesModule,
-        UsersEmployeesEventsModule,
-        ProductsReplicaModule,
-        LotsReplicaModule,
-        ClientsReplicaModule
 
-    ],
-    providers: [KafkaProducerService, KafkaConsumerService, KafkaListenersOrchestrator],
+    providers: [KafkaProducerService, KafkaConsumerService],
     exports: [KafkaProducerService, KafkaConsumerService],
 })
 export class KafkaModule { }

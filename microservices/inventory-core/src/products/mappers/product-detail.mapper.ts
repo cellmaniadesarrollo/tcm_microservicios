@@ -3,6 +3,7 @@ import { Product } from '../entities/product.entity';
 import { groupBy, truncate } from '../helpers/group.helpers';
 import { TrackingMode } from '../enums/product.enums';
 import { StockUnitSerial } from '../../stock/entities/stock-unit-serial.entity';
+import { mapBranchStock } from './branch-stock.mapper';
 import {
     mapBrands,
     mapColor,
@@ -24,6 +25,8 @@ export interface ProductDetailData {
     unitRows: any[];               // hasta DETAIL_MAX_UNITS + 1 (solo serializados)
     serialRows: StockUnitSerial[]; // IMEI de los equipos mostrados
     movementRows: any[];
+    balanceRows: any[];
+    branchNames: Map<string, string>;
 }
 
 function mapLots(lotRows: any[]) {
@@ -68,7 +71,7 @@ function mapLots(lotRows: any[]) {
     return { lots, truncated };
 }
 
-function mapUnits(unitRows: any[], unitCounts: any[], serialRows: StockUnitSerial[]) {
+function mapUnits(unitRows: any[], unitCounts: any[], serialRows: StockUnitSerial[], branchNames: Map<string, string>) {
     const { items, truncated } = truncate(unitRows, DETAIL_MAX_UNITS);
 
     const serialsByUnit = groupBy(serialRows, (s) => s.unitId);
@@ -80,6 +83,7 @@ function mapUnits(unitRows: any[], unitCounts: any[], serialRows: StockUnitSeria
         items: items.map((u: any) => ({
             id: u.id,
             status: u.status,
+            branch: { id: u.branchId, name: branchNames.get(u.branchId) ?? null },
             lotCode: Number(u.lotCode),
             serials: serialsByUnit.get(u.id)?.map((s) => s.value) ?? [u.serial],
             createdAt: u.createdAt,
@@ -138,9 +142,13 @@ export function mapProductDetail(data: ProductDetailData) {
             ...mapStock(totalsRow, p.minStock),
             avgUnitCost: totalsRow?.avgUnitCost ?? null, // costo promedio ponderado de lo que hay en existencia
         },
-        lots,
+        stockByBranch: mapBranchStock(data.balanceRows, data.branchNames),
+        lots: lots.map((l) => ({
+            ...l,
+            branches: mapBranchStock(data.balanceRows.filter((b) => b.lotId === l.id), data.branchNames),
+        })),
         lotsTruncated,
-        units: isSerial ? mapUnits(data.unitRows, data.unitCounts, data.serialRows) : null,
+        units: isSerial ? mapUnits(data.unitRows, data.unitCounts, data.serialRows, data.branchNames) : null,
         movements: mapMovements(data.movementRows),
         history: data.history,
     };

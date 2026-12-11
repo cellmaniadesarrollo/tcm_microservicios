@@ -106,6 +106,13 @@ services:
           ms.billing.invoice.status.updated
           ms.catalog.model.created
           ms.catalog.model.technical.updated
+          ms.order.core.invoice.emission.requested
+          ms.inventory.core
+          ms.inventory.core.product.upserted
+          ms.inventory.core.lot.upserted
+          ms.inventory.core.spare.cancellation.requested
+          ms.client.customer.upserted
+          ms.client.billing.upserted
         "
 
         echo "⏳ Sincronizando tópicos en Kafka..."

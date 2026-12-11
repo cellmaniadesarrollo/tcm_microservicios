@@ -5,6 +5,7 @@ import { SriVatRate } from '../sri-catalogs/entities/sri-vat-rate.entity';
 import { SriDocument } from './entities/sri-document.entity';
 import { SriDocumentLine } from './entities/sri-document-line.entity';
 import { SriDocumentPayment } from './entities/sri-document-payment.entity';
+import { SriDocumentLink } from './entities/sri-document-link.entity';
 import { SriSequence } from './entities/sri-sequence.entity';
 import { SriDocumentsService } from './services/sri-documents.service';
 import { SriSequenceService } from './services/sri-sequence.service';
@@ -19,6 +20,7 @@ import { CreditNotesService } from './services/credit-notes.service';
 import { SriEmissionService } from './services/sri-emission.service';
 import { VatRatesService } from './services/vat-rates.service';
 import { PointsModule } from '../points/points.module';
+import { SriDocumentsQueryService } from './services/sri-documents-query.service';
 
 @Module({
   imports: [
@@ -29,6 +31,7 @@ import { PointsModule } from '../points/points.module';
       SriSequence,
       SriVatRate,
       SriPaymentMethod,
+      SriDocumentLink,
     ]),
     IssuersModule,
     DiscountsModule,
@@ -39,12 +42,15 @@ import { PointsModule } from '../points/points.module';
   ],
   controllers: [SriDocumentsController],
   providers: [
-    SriSequenceService, 
-    SriDocumentsService, 
+    SriSequenceService,
+    SriDocumentsService,
+    SriDocumentsQueryService,
     CreditNotesService,
     SriEmissionService,
     VatRatesService,
   ],
-  exports: [SriDocumentsService],
+  exports: [SriDocumentsService, SriEmissionService, VatRatesService,
+    SriDocumentsQueryService,
+  ],
 })
-export class SriDocumentsModule {}
+export class SriDocumentsModule { }

@@ -20,6 +20,7 @@ import { PointsService } from '../../points/services/points.service'; // PUNTOS
 const money = (cents: number) => (cents / 100).toFixed(2);
 
 import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
+import { DocumentLinkSource, SriDocumentLink } from '../entities/sri-document-link.entity';
 
 @Injectable()
 export class SriDocumentsService {
@@ -34,9 +35,14 @@ export class SriDocumentsService {
     private readonly vatRates: VatRatesService,
     private readonly emission: SriEmissionService,
     private readonly points: PointsService, // PUNTOS
-  ) {}
+  ) { }
 
-  async createInvoice(companyId: string, userId: string, dto: CreateInvoiceDto) {
+  async createInvoice(
+    companyId: string,
+    userId: string,
+    dto: CreateInvoiceDto,
+    opts?: { skipStock?: boolean; link?: { source: DocumentLinkSource; sourceId: string } },
+  ) {
     // idempotencia
     const prev = await this.ds.getRepository(SriDocument).findOne({
       where: { companyId, clientRequestId: dto.clientRequestId },
@@ -177,6 +183,16 @@ export class SriDocumentsService {
           })),
         });
 
+        // Vínculo con el sistema origen dentro de la misma transacción
+        if (opts?.link) {
+          await m.insert(SriDocumentLink, {
+            companyId,
+            documentId: doc.id,
+            source: opts.link.source,
+            sourceId: opts.link.sourceId,
+          });
+        }
+
         // 4) Descuentos aplicados, en la misma transacción
         const savedLines = (doc.lines ?? []) as unknown as SriDocumentLine[];
 
@@ -192,7 +208,7 @@ export class SriDocumentsService {
         );
 
         // 5) Descontar stock. Si no alcanza, lanza y se revierte la factura completa.
-        const stockLines = this.stock.buildLines(savedLines);
+        const stockLines = opts?.skipStock ? [] : this.stock.buildLines(savedLines);
         let stockState = 'NONE';
         if (stockLines.length) {
           try {
@@ -250,19 +266,7 @@ export class SriDocumentsService {
     return { items };
   }
 
-  // Filtro opcional por tipo de documento (01 factura, 04 NC, 05 ND)
-  async list(companyId: string, documentTypeCode?: string) {
-    const items = await this.ds.getRepository(SriDocument).find({
-      where: { companyId, ...(documentTypeCode ? { documentTypeCode } : {}) },
-      relations: { lines: true },
-      order: { createdAt: 'DESC', lines: { position: 'ASC' } },
-      take: 100,
-    });
-    // no se devuelven los XML en el listado
-    return {
-      items: items.map(({ xmlUnsigned, xmlSigned, xmlAuthorized, ...rest }) => rest),
-    };
-  }
+
 
   async findOne(companyId: string, id: string) {
     const doc = await this.ds.getRepository(SriDocument).findOne({
@@ -335,14 +339,14 @@ export class SriDocumentsService {
     const accessKey =
       doc.statusCode === 'NAT'
         ? buildAccessKey({
-            issueDate: doc.issueDate,
-            documentTypeCode: doc.documentTypeCode,
-            ruc: doc.accessKey!.slice(10, 23),
-            environmentCode: doc.environmentCode,
-            series: doc.series,
-            sequence: doc.sequence,
-            emissionTypeCode: doc.emissionTypeCode,
-          })
+          issueDate: doc.issueDate,
+          documentTypeCode: doc.documentTypeCode,
+          ruc: doc.accessKey!.slice(10, 23),
+          environmentCode: doc.environmentCode,
+          series: doc.series,
+          sequence: doc.sequence,
+          emissionTypeCode: doc.emissionTypeCode,
+        })
         : doc.accessKey;
 
     // ── Líneas: solo cambian código, descripción, precio e IVA ──
