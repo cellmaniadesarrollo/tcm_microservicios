@@ -18,6 +18,7 @@ import { ListProductsQueryDto } from './dto/list-products-query.dto';
 import { UpdateProductGatewayDto } from './dto/update-product-gateway.dto';
 import { SearchSaleProductsQueryDto } from './dto/search-sale-products-query.dto';
 import { CreateColorDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto } from './dto/create-catalog.dto';
+import { Groups } from '../common/auth/decorators/groups.decorator';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB por imagen ya convertida a WebP
 export enum CatalogKey { TYPES = 'types', COLORS = 'colors', QUALITIES = 'qualities', NAMES = 'names', USAGES = 'usages' }
@@ -187,33 +188,39 @@ export class InventoryCoreController {
     query: SearchSaleProductsQueryDto,
     @User() user: any,
   ) {
-    console.log('USUARIO:', this.ctx(user));
+    // console.log('USUARIO:', this.ctx(user));
     return this.inventoryCoreService.searchSaleProducts(query, this.ctx(user));
   }
   // ───────────── Catálogos ─────────────
 
   @Post('catalogs/types')
+  @Groups('CATALOG_MANAGER')
   createType(@Body(vp()) dto: CreateProductTypeDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.TYPES, dto, this.ctx(user));
   }
   @Post('catalogs/colors')
+  @Groups('CATALOG_MANAGER')
   createColor(@Body(vp()) dto: CreateColorDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.COLORS, dto, this.ctx(user));
   }
   @Post('catalogs/qualities')
+  @Groups('CATALOG_MANAGER')
   createQuality(@Body(vp()) dto: CreateQualityDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.QUALITIES, dto, this.ctx(user));
   }
   @Post('catalogs/names')
+  @Groups('CATALOG_MANAGER')
   createName(@Body(vp()) dto: CreateProductNameDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.NAMES, dto, this.ctx(user));
   }
   @Post('catalogs/usages')
+  @Groups('CATALOG_MANAGER')
   createUsage(@Body(vp()) dto: CreateProductUsageDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.USAGES, dto, this.ctx(user));
   }
 
   @Delete('catalogs/:catalog/:id')
+  @Groups('CATALOG_MANAGER')
   deleteCatalogItem(
     @Param('catalog', new ParseEnumPipe(CatalogKey)) catalog: CatalogKey,
     @Param('id', ParseUUIDPipe) id: string,
