@@ -52,4 +52,9 @@ export class DeviceIntakesGatewayService {
   uploadPhoto(file: { buffer: string; originalname: string; mimetype: string; size: number }, ctx: Ctx) {
     return this.inventory.send('device-intakes.upload-photo', { companyId: ctx.companyId, file });
   }
+
+  // NUEVO
+  soldStatus(orderIds: number[], ctx: Ctx) {
+    return this.inventory.send('device-intakes.sold-status', { companyId: ctx.companyId, orderIds });
+  }
 }

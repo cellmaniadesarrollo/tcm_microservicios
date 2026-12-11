@@ -4,6 +4,7 @@ import { Features } from '../common/auth/decorators/features.decorator';
 import { Groups } from '../common/auth/decorators/groups.decorator';
 import { User } from '../common/auth/decorators/user.decorator';
 import { CreateDeviceIntakeGatewayDto } from './dto/create-device-intake-gateway.dto';
+import { DeviceIntakeSoldStatusGatewayDto } from './dto/sold-status-gateway.dto';
 import { DeviceIntakesGatewayService } from './device-intakes.service';
 import { parseMultipartRequest } from '../common/helpers/multipart-request.helper';
 import { prepareDeviceIntakePhoto } from './helpers/device-intake-photo.helper';
@@ -39,8 +40,14 @@ export class DeviceIntakesController {
   @Groups('BODEGA', 'ORDER_AUDIT')   // los mismos grupos que el POST de crear
   @Post('photo')
   async uploadPhoto(@Req() request: FastifyRequest, @User() user: any) {
-      const { files } = await parseMultipartRequest(request);
-      const photo = await prepareDeviceIntakePhoto(files);
-      return this.service.uploadPhoto(photo, this.ctx(user));   // devuelve { photoKey }
+    const { files } = await parseMultipartRequest(request);
+    const photo = await prepareDeviceIntakePhoto(files);
+    return this.service.uploadPhoto(photo, this.ctx(user));   // devuelve { photoKey }
+  }
+
+  // NUEVO: devuelve { soldOrderIds: number[] }
+  @Post('sold-status')
+  soldStatus(@Body() dto: DeviceIntakeSoldStatusGatewayDto, @User() user: any) {
+    return this.service.soldStatus(dto.orderIds, this.ctx(user));
   }
 }

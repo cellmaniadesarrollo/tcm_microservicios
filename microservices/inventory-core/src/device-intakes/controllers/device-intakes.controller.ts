@@ -23,9 +23,14 @@ export class DeviceIntakesController {
         return this.service.listComponents(p.companyId, p.deviceTypeId);
     }
 
-    // NUEVO
     @MessagePattern({ cmd: 'device-intakes.upload-photo' })
     uploadPhoto(@Payload() p: { companyId: string; file: any }) {
         return this.service.uploadPhoto(p.companyId, p.file);
+    }
+
+    // NUEVO
+    @MessagePattern({ cmd: 'device-intakes.sold-status' })
+    soldStatus(@Payload() p: { companyId: string; orderIds: number[] }) {
+        return this.service.soldStatus(p.companyId, p.orderIds);
     }
 }
