@@ -62,4 +62,10 @@ export class InventoryCoreService {
     searchSaleProducts(query: SearchSaleProductsQueryDto, user: UserCtx) {
         return this.inventoryClient.send('search_sale_products', { query, user });
     }
+    createCatalogItem(catalog: string, dto: unknown, user: UserCtx) {
+        return this.inventoryClient.send('create_catalog_item', { catalog, dto, user });
+    }
+    deleteCatalogItem(catalog: string, id: string, user: UserCtx) {
+        return
+    }
 }

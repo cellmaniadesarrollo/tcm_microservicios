@@ -39,4 +39,33 @@ export class ProductCatalogsController {
       });
     }
   }
+  @MessagePattern({ cmd: 'create_catalog_item' })
+  async createCatalogItem(@Payload() data: any) {
+    try {
+      if (!data?.user?.companyId) throw new RpcException('Payload incompleto: falta user.companyId');
+      return await this.productCatalogsService.createCatalogItem(data.catalog, data.user.companyId, data.dto);
+    } catch (error: any) {
+      throw this.toRpc(error);
+    }
+  }
+
+  @MessagePattern({ cmd: 'delete_catalog_item' })
+  async deleteCatalogItem(@Payload() data: any) {
+    try {
+      if (!data?.user?.companyId) throw new RpcException('Payload incompleto: falta user.companyId');
+      return await this.productCatalogsService.deleteCatalogItem(data.catalog, data.user.companyId, data.id);
+    } catch (error: any) {
+      throw this.toRpc(error);
+    }
+  }
+
+  private toRpc(error: any) {
+    console.error('🔥 Error en catálogos:', error);
+    return new RpcException({
+      status: 'error',
+      statusCode: error?.status ?? 500, // 404 / 409 / 400 si viene de HttpException
+      message: error.message || 'Error interno en MS Inventario',
+      details: error.response || null,
+    });
+  }
 }
