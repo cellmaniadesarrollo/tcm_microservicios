@@ -58,7 +58,7 @@ export class BillingServicesController {
   }
 
   @Post()
-  @Groups()
+  @Groups('VENDEDOR')
   create(@Body() dto: CreateServiceGatewayDto, @User() user: any) {
     return this.service.create(dto, this.ctx(user));
   }
