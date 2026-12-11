@@ -42,3 +42,9 @@ export class CreateProductUsageDto {
     @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
     @IsEnum(WarehouseArea) area!: WarehouseArea;
 }
+
+export class CreateSpecDefinitionDto {
+    @Transform(upper) @Matches(/^[A-Z0-9_]{2,30}$/, { message: 'code: 2-30 letras/números/_' }) code!: string;
+    @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
+    @IsOptional() @Transform(trim) @IsString() @MaxLength(20) unit?: string;
+}

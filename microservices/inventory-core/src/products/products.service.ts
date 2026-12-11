@@ -30,6 +30,9 @@ import { PRODUCT_EVENTS, PRODUCT_TOPICS } from '../outbox/constants/outbox-topic
 import { buildProductSnapshots } from './events/product-snapshot';
 import { enqueueProductUpserted } from './events/enqueue-product-upserted';
 import { normalizeInstallationPrice } from './helpers/installation-price.helper';
+import { normalizeSpecs } from './helpers/product-spec.helpers';
+import { SpecDefinition } from '../product-catalogs/entities/spec-definition.entity';
+import { ProductSpec } from './entities/product-spec.entity';
 
 // Compatibilidad: otros módulos pueden seguir importando estos tipos desde products.service
 export * from './types/product-list.types';
@@ -133,6 +136,18 @@ export class ProductsService {
                         new BadRequestException('El producto debe usarse en al menos un área'),
                     );
                 }
+                // 6b. Especificaciones (opcionales)
+                const specs = normalizeSpecs(dto.specs);
+                if (specs.length) {
+                    const count = await em.count(SpecDefinition, {
+                        where: { id: In(specs.map((s) => s.specDefinitionId)), companyId, status: true },
+                    });
+                    if (count !== specs.length) {
+                        throw new RpcException(
+                            new BadRequestException('Alguna especificación no existe o está inactiva'),
+                        );
+                    }
+                }
                 const usages = await em.find(ProductUsage, {
                     where: { id: In(usageIds), companyId, status: true },
                     select: { id: true },
@@ -182,6 +197,7 @@ export class ProductsService {
                             billableInRepairOrders: dto.billableInRepairOrders ?? false,
                             compatibleModels: modelIds.map((modelId) => ({ modelId })),
                             usages: usageIds.map((usageId) => ({ usageId })),
+                            specs: specs.map((s) => ({ specDefinitionId: s.specDefinitionId, value: s.value })),
                             createdAt: now,
                             updatedAt: now,
                         }),
@@ -390,7 +406,41 @@ export class ProductsService {
                 before.usageIds = currentIds;
                 after.usageIds = nextIds;
             }
+            // ── Especificaciones (se aplican solo las diferencias) ──
+            if (dto.specs !== undefined) {
+                const next = normalizeSpecs(dto.specs);
 
+                if (next.length) {
+                    const count = await em.count(SpecDefinition, {
+                        where: { id: In(next.map((s) => s.specDefinitionId)), companyId, status: true },
+                    });
+                    if (count !== next.length) throw bad('Alguna especificación no existe o está inactiva');
+                }
+
+                const current = await em.find(ProductSpec, { where: { productId: id } });
+                const curMap = new Map(current.map((c) => [c.specDefinitionId, c.value] as [string, string | null]));
+                const nextMap = new Map(next.map((s) => [s.specDefinitionId, s.value] as [string, string | null]));
+
+                const toRemove = [...curMap.keys()].filter((k) => !nextMap.has(k));
+                const toAdd = next.filter((s) => !curMap.has(s.specDefinitionId));
+                const toChange = next.filter(
+                    (s) => curMap.has(s.specDefinitionId) && curMap.get(s.specDefinitionId) !== s.value,
+                );
+
+                if (toRemove.length) {
+                    await em.delete(ProductSpec, { productId: id, specDefinitionId: In(toRemove) });
+                }
+                if (toAdd.length) {
+                    await em.insert(ProductSpec, toAdd.map((s) => ({ productId: id, ...s })));
+                }
+                for (const s of toChange) {
+                    await em.update(ProductSpec, { productId: id, specDefinitionId: s.specDefinitionId }, { value: s.value });
+                }
+                if (toRemove.length || toAdd.length || toChange.length) relationsChanged = true;
+
+                before.specs = Object.fromEntries(curMap);
+                after.specs = Object.fromEntries(nextMap);
+            }
             // Hubo cambio real (columnas o relaciones): se fija la fecha desde JS, después de tomar el lock
             const changed = relationsChanged || Object.keys(patch).length > 0;
             if (changed) patch.updatedAt = new Date();
@@ -503,7 +553,9 @@ export class ProductsService {
     // ───────────────────────── Consultas ─────────────────────────
 
     async findOne(id: string, companyId: string) {
+
         const data = await this.detailQuery.load(id, companyId);
+
         return mapProductDetail(data);
     }
 

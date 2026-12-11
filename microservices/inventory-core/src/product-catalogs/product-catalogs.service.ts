@@ -20,28 +20,47 @@ import { WarehouseArea } from '../products/enums/product.enums';
 import { ProductUsage } from './entities/product-usage.entity';
 import { Product } from '../products/entities/product.entity';
 import { ProductUsageLink } from '../products/entities/product-usage-link.entity';
+import { SpecDefinition } from './entities/spec-definition.entity';
+import { ProductSpec } from '../products/entities/product-spec.entity';
 
-type CatalogKey = 'types' | 'colors' | 'qualities' | 'names' | 'usages';
+type CatalogKey = 'types' | 'colors' | 'qualities' | 'names' | 'usages' | 'specs';
 
-const CATALOGS: Record<CatalogKey, { entity: EntityTarget<any>; label: string; productFk?: keyof Product }> = {
+interface CatalogConfig {
+    entity: EntityTarget<any>;
+    label: string;
+    productFk?: keyof Product;                       // FK directa en products
+    link?: { entity: EntityTarget<any>; fk: string }; // tabla puente
+}
+
+const CATALOGS: Record<CatalogKey, CatalogConfig> = {
     types: { entity: ProductType, label: 'tipo', productFk: 'productTypeId' },
     colors: { entity: Color, label: 'color', productFk: 'colorId' },
     qualities: { entity: Quality, label: 'calidad', productFk: 'qualityId' },
     names: { entity: ProductName, label: 'nombre', productFk: 'productNameId' },
-    usages: { entity: ProductUsage, label: 'uso' }, // se valida por product_usage_links
+    usages: { entity: ProductUsage, label: 'uso', link: { entity: ProductUsageLink, fk: 'usageId' } },
+    specs: { entity: SpecDefinition, label: 'especificación', link: { entity: ProductSpec, fk: 'specDefinitionId' } },
 };
 /** Clave del advisory lock: evita que varias instancias siembren a la vez. */
 const SEED_LOCK_KEY = 730_100_1;
 const INSERT_CHUNK = 500;
-export interface SelectOption {
-    id: string | number;
-    name: string;
-}
+
 export interface UsageOption {
     id: string;          // UUID de product_usages (es lo que se envía al crear el producto)
     code: string;        // SELLABLE, REPAIR_PART, CUSTOMIZABLE...
     name: string;
     area: WarehouseArea;
+}
+export interface SelectOption {
+    id: string | number;
+    name: string;
+    isSystem?: boolean;
+}
+export interface SpecOption {
+    id: string;
+    code: string;
+    name: string;
+    unit: string | null;
+    isSystem: boolean;
 }
 export interface PartRequestFormOptions {
     types: SelectOption[];
@@ -51,6 +70,7 @@ export interface PartRequestFormOptions {
     names: SelectOption[];
     kinds: SelectOption[];
     usages: UsageOption[];
+    specs: SpecOption[];
 }
 const toUpperTrim = (v?: string) => v?.trim().toUpperCase();
 @Injectable()
@@ -163,12 +183,13 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
     async getPartRequestFormOptions(companyId: string): Promise<PartRequestFormOptions> {
         const where = { companyId, status: true };
         const select = { id: true, name: true } as const;
+        const selectSys = { id: true, name: true, isSystem: true } as const;
         const order = { name: 'ASC' } as const;
 
-        const [types, colors, qualities, brands, names, usages] = await Promise.all([
+        const [types, colors, qualities, brands, names, usages, specs] = await Promise.all([
             this.dataSource.getRepository(ProductType).find({ where, select, order }),
             this.dataSource.getRepository(Color).find({ where, select, order }),
-            this.dataSource.getRepository(Quality).find({ where, select, order }),
+            this.dataSource.getRepository(Quality).find({ where, select: selectSys, order }),
             this.dataSource
                 .getRepository(Brand)
                 .createQueryBuilder('b')
@@ -179,7 +200,12 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
             this.dataSource.getRepository(ProductName).find({ where, select, order }),
             this.dataSource.getRepository(ProductUsage).find({
                 where,
-                select: { id: true, code: true, name: true, area: true },
+                select: { id: true, code: true, name: true, area: true, isSystem: true },
+                order,
+            }),
+            this.dataSource.getRepository(SpecDefinition).find({
+                where,
+                select: { id: true, code: true, name: true, unit: true, isSystem: true },
                 order,
             }),
         ]);
@@ -188,6 +214,7 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
             types, colors, qualities, brands, names,
             kinds: Object.values(ProductKind).map((k) => ({ id: k, name: k })),
             usages,
+            specs,
         };
     }
 
@@ -249,6 +276,14 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                     isSystem: false,
                 };
                 break;
+            case 'specs':
+                data = {
+                    code: dto.code,
+                    name: dto.name.trim(),
+                    unit: dto.unit?.trim() || null,
+                    isSystem: false,
+                };
+                break;
         }
 
         const repo = this.dataSource.getRepository(cfg.entity);
@@ -273,7 +308,7 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
 
         const inUse = cfg.productFk
             ? await this.dataSource.getRepository(Product).exist({ where: { companyId, [cfg.productFk]: id } as any })
-            : await this.dataSource.getRepository(ProductUsageLink).exist({ where: { usageId: id } as any });
+            : await this.dataSource.getRepository(cfg.link!.entity).exist({ where: { [cfg.link!.fk]: id } as any });
 
         const inUseMsg = `El ${cfg.label} está en uso por productos. Desactívalo en lugar de eliminarlo.`;
         if (inUse) throw new ConflictException(inUseMsg);

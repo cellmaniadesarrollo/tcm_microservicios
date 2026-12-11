@@ -41,7 +41,7 @@ export class PrinterClient {
                 res = await fetch(`${this.required('LABEL_DYMO_URL')}/api/printtikets`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(label),
+                    body: JSON.stringify({ ...label, imagen: true }),
                     signal: ctrl.signal,
                 });
             } else {

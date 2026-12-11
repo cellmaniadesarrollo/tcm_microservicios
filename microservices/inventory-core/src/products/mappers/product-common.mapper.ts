@@ -2,6 +2,7 @@ import { Product } from '../entities/product.entity';
 import { ProductModel } from '../entities/product-model.entity';
 import { ProductUsageLink } from '../entities/product-usage-link.entity';
 import { deriveStockStatus } from '../helpers/stock.helpers';
+import { ProductSpec } from '../entities/product-spec.entity';
 
 export const mapType = (p: Product) => ({
     id: p.productType.id,
@@ -60,4 +61,15 @@ export function mapStock(row: any | undefined, minStock: number) {
         salePriceMax: row?.salePriceMax ?? null,
         status: deriveStockStatus(available, minStock),
     };
+}
+export function mapSpecs(specs: ProductSpec[]) {
+    return specs
+        .map((s) => ({
+            id: s.specDefinition.id,
+            code: s.specDefinition.code,
+            name: s.specDefinition.name,
+            unit: s.specDefinition.unit ?? null,
+            value: s.value ?? null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
 }
