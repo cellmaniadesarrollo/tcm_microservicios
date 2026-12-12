@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
-import { DataSource, EntityManager, EntityTarget, ObjectLiteral } from 'typeorm';
+import { DataSource, EntityManager, EntityTarget, ObjectLiteral, Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { CompanyReplica } from '../companies/entities/company-replica.entity';
 import { ProductKind } from '../common/enums/product-kind.enum';
@@ -150,10 +150,10 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
     }
 
     /**
-     * Inserta solo lo que no existe (INSERT ... ON CONFLICT DO NOTHING).
-     * La clave natural la dan los UNIQUE de cada tabla, por lo que nunca
-     * sobrescribe lo que el usuario haya editado ni duplica.
-     * Devuelve cuántas filas se insertaron realmente.
+- Inserta solo lo que no existe (INSERT ... ON CONFLICT DO NOTHING).
+- La clave natural la dan los UNIQUE de cada tabla, por lo que nunca
+- sobrescribe lo que el usuario haya editado ni duplica.
+- Devuelve cuántas filas se insertaron realmente.
      */
     private async insertMissing<T extends ObjectLiteral>(
         em: EntityManager,
@@ -235,11 +235,24 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
         return rows.map((r) => ({ id: Number(r.id), name: r.name }));
     }
 
-
+    /** Código estable generado desde el nombre: "Memoria RAM" -> MEMORIA_RAM (MEMORIA_RAM_2 si ya existe). */
+    private async uniqueCode(repo: Repository<any>, companyId: string, name: string, max: number) {
+        const base =
+            name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+                .slice(0, max - 4) || 'ITEM'; // deja espacio para el sufijo _N
+        let code = base;
+        for (let n = 2; await repo.exist({ where: { companyId, code } }); n++) {
+            code = `${base}_${n}`;
+        }
+        return code;
+    }
 
     async createCatalogItem(catalog: string, companyId: string, dto: any) {
         const cfg = CATALOGS[catalog as CatalogKey];
         if (!cfg) throw new BadRequestException('Catálogo inválido');
+
+        const repo = this.dataSource.getRepository(cfg.entity);
 
         let data: Record<string, any>;
         switch (catalog as CatalogKey) {
@@ -258,9 +271,8 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                 break;
             case 'qualities':
                 data = {
-                    code: toUpperTrim(dto.code),
-                    name: toUpperTrim(dto.name),
-                    isSystem: false,
+                    code: await this.uniqueCode(repo, companyId, dto.name, 30),
+                    name: dto.name.trim(), isSystem: false,
                 };
                 break;
             case 'names': {
@@ -270,23 +282,18 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
             }
             case 'usages':
                 data = {
-                    code: toUpperTrim(dto.code),
-                    name: toUpperTrim(dto.name),
-                    area: dto.area,
-                    isSystem: false,
+                    code: await this.uniqueCode(repo, companyId, dto.name, 50),
+                    name: dto.name.trim(), area: dto.area, isSystem: false,
                 };
                 break;
             case 'specs':
                 data = {
-                    code: dto.code,
-                    name: dto.name.trim(),
-                    unit: dto.unit?.trim() || null,
-                    isSystem: false,
+                    code: await this.uniqueCode(repo, companyId, dto.name, 30),
+                    name: dto.name.trim(), unit: dto.unit?.trim() || null, isSystem: false,
                 };
                 break;
         }
 
-        const repo = this.dataSource.getRepository(cfg.entity);
         try {
             return await repo.save(repo.create({ ...data, companyId }));
         } catch (e: any) {
