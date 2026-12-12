@@ -131,6 +131,13 @@ export function mapProductDetail(data: ProductDetailData) {
             brandName: l.model.brand.brands_name,
         })),
         usages: mapUsages(p.usages),
+        specs: (p.specs ?? []).map((s) => ({
+            id: s.specDefinition.id,
+            code: s.specDefinition.code,
+            name: s.specDefinition.name,
+            unit: s.specDefinition.unit ?? null,
+            value: s.value ?? null,
+        })),
         ...mapProductDefaults(p),
         installationPrice: p.installationPrice ?? null,
         status: p.status,

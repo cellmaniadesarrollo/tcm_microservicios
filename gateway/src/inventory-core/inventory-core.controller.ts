@@ -17,12 +17,14 @@ import { parseAndProcessMultipart } from '../common/helpers/multipart-request.he
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
 import { UpdateProductGatewayDto } from './dto/update-product-gateway.dto';
 import { SearchSaleProductsQueryDto } from './dto/search-sale-products-query.dto';
-import { CreateColorDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto } from './dto/create-catalog.dto';
+import { CreateColorDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto, CreateSpecDefinitionDto } from './dto/create-catalog.dto';
 import { Groups } from '../common/auth/decorators/groups.decorator';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB por imagen ya convertida a WebP
-export enum CatalogKey { TYPES = 'types', COLORS = 'colors', QUALITIES = 'qualities', NAMES = 'names', USAGES = 'usages' }
-
+export enum CatalogKey {
+  TYPES = 'types', COLORS = 'colors', QUALITIES = 'qualities',
+  NAMES = 'names', USAGES = 'usages', SPECS = 'specs',
+}
 const vp = () => new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
 
 @Controller('inventory-core')
@@ -62,6 +64,7 @@ export class InventoryCoreController {
     // Arreglos: JSON '["a","b"]' o CSV "a,b"
     raw.modelIds = this.parseList(raw.modelIds);
     raw.usageIds = this.parseList(raw.usageIds);
+    raw.specs = this.parseSpecs(raw.specs);
 
     const dto = plainToInstance(CreateProductGatewayDto, raw);
     const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
@@ -70,7 +73,16 @@ export class InventoryCoreController {
     }
     return dto;
   }
-
+  private parseSpecs(value: unknown): unknown[] | undefined {
+    if (value === undefined) return undefined;
+    try {
+      const parsed = JSON.parse(String(value));
+      if (!Array.isArray(parsed)) throw new Error();
+      return parsed;
+    } catch {
+      throw new BadRequestException('specs debe ser un arreglo JSON');
+    }
+  }
   private parseList(value: unknown): string[] | undefined {
     if (value === undefined) return undefined;
     const str = String(value);
@@ -227,5 +239,10 @@ export class InventoryCoreController {
     @User() user: any,
   ) {
     return this.inventoryCoreService.deleteCatalogItem(catalog, id, this.ctx(user));
+  }
+  @Post('catalogs/specs')
+  @Groups('CATALOG_MANAGER')
+  createSpec(@Body(vp()) dto: CreateSpecDefinitionDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.SPECS, dto, this.ctx(user));
   }
 }

@@ -2,10 +2,32 @@
 import { Type } from 'class-transformer';
 import {
     ArrayMinSize,
-    ArrayUnique, IsArray, IsBoolean, IsEnum, IsInt, IsNumber,
-    IsOptional, IsString, IsUUID, Max, MaxLength, Min,
+    ArrayUnique,
+    IsArray,
+    IsBoolean,
+    IsEnum,
+    IsInt,
+    IsNumber,
+    IsOptional,
+    IsString,
+    IsUUID,
+    Max,
+    MaxLength,
+    Min,
+    ValidateNested,
 } from 'class-validator';
 import { BillingMode, TrackingMode } from '../enums/product.enums';
+
+export class ProductSpecInputDto {
+    @IsUUID('4', { message: 'La especificación no es válida' })
+    specDefinitionId!: string;
+
+    /** Vacío o null = tiene la característica sin valor (NFC, 5G). */
+    @IsOptional()
+    @IsString()
+    @MaxLength(100, { message: 'El valor es demasiado largo (máx. 100)' })
+    value?: string | null;
+}
 
 export class CreateProductGatewayDto {
     @IsUUID('4', { message: 'El nombre del producto no es válido' })
@@ -97,4 +119,13 @@ export class CreateProductGatewayDto {
     @IsOptional()
     @IsBoolean()
     billableInSales?: boolean;
+
+    // ───────── Especificaciones ─────────
+
+    @IsOptional()
+    @IsArray({ message: 'Las especificaciones deben ser una lista' })
+    @ArrayUnique((s: ProductSpecInputDto) => s.specDefinitionId, { message: 'Una especificación está repetida' })
+    @ValidateNested({ each: true })
+    @Type(() => ProductSpecInputDto)
+    specs?: ProductSpecInputDto[];
 }

@@ -12,6 +12,7 @@ import { TrackingMode } from '../enums/product.enums';
 import { ProductModel } from './product-model.entity';
 import { ProductImage } from './product-image.entity';
 import { ProductUsageLink } from './product-usage-link.entity';
+import { ProductSpec } from './product-spec.entity';
 
 /**
  * Producto (SKU) = ficha de catálogo. No guarda existencias, costos ni
@@ -160,4 +161,7 @@ export class Product {
 
     @UpdateDateColumn({ name: 'updated_at' })
     updatedAt!: Date;
+
+    @OneToMany(() => ProductSpec, (s) => s.product, { cascade: true })
+    specs!: ProductSpec[];
 }
