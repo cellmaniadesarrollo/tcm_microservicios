@@ -20,12 +20,15 @@ import { ReceiptSearchQuery } from './queries/receipt-search.query';
 import { OutboxModule } from '../outbox/outbox.module';
 import { SaleSearchController } from './sale-search.controller';
 import { SaleSearchQuery } from './queries/sale-search.query';
+import { ProductSpec } from './entities/product-spec.entity';
+import { SpecDefinition } from '../product-catalogs/entities/spec-definition.entity';
 
 @Module({
   imports: [
     ProductCatalogsModule,
     AwsS3Module,
-    TypeOrmModule.forFeature([ProductImage, ProductModel, Product, ProductName, ProductUsageLink, StockUnitSerial]), // registra la entidad si usas autoLoadEntities
+    TypeOrmModule.forFeature([ProductImage, ProductModel, Product, ProductName,
+      ProductUsageLink, StockUnitSerial, ProductSpec, SpecDefinition]), // registra la entidad si usas autoLoadEntities
     AuditLogModule,
     OutboxModule
   ],

@@ -14,6 +14,7 @@ import {
 } from '../constants/product.constants';
 import { Product } from '../entities/product.entity';
 import { ProductModel } from '../entities/product-model.entity';
+import { ProductSpec } from '../entities/product-spec.entity';
 import { ProductUsageLink } from '../entities/product-usage-link.entity';
 import { TrackingMode } from '../enums/product.enums';
 import { AVAILABLE_SQL, escapeLike, modelSearchSql, norm } from '../helpers/sql.helpers';
@@ -21,6 +22,7 @@ import { isNumericCode, tokenize } from '../helpers/text.helpers';
 import { ProductImagesService } from '../images/product-images.service';
 import { ProductListExtras } from '../mappers/product-list.mapper';
 import { ListProductsQuery, ProductSortBy, StockStatus } from '../types/product-list.types';
+import { SpecDefinition } from '../../product-catalogs/entities/spec-definition.entity';
 
 type ProductQB = ReturnType<ReturnType<DataSource['getRepository']>['createQueryBuilder']>;
 
@@ -65,11 +67,11 @@ export class ProductListQuery {
         return { rows, total, page, limit };
     }
 
-    /** Datos de la página: modelos, usos, imagen, stock y último lote. */
+    /** Datos de la página: modelos, usos, especificaciones, imagen, stock y último lote. */
     async loadExtras(rows: Product[], companyId: string): Promise<ProductListExtras> {
         const ids = rows.map((r) => r.id);
 
-        const [links, usageLinks, imageUrls, stockRows, lastLotRows] = await Promise.all([
+        const [links, usageLinks, specRows, imageUrls, stockRows, lastLotRows] = await Promise.all([
             ids.length
                 ? this.dataSource.getRepository(ProductModel).find({
                     where: { productId: In(ids) },
@@ -82,6 +84,12 @@ export class ProductListQuery {
                     relations: { usage: true },
                 })
                 : Promise.resolve([] as ProductUsageLink[]),
+            ids.length
+                ? this.dataSource.getRepository(ProductSpec).find({
+                    where: { productId: In(ids) },
+                    relations: { specDefinition: true },
+                })
+                : Promise.resolve([] as ProductSpec[]),
             this.images.primaryImageUrls(ids),
             ids.length
                 ? this.dataSource.query(
@@ -131,13 +139,13 @@ export class ProductListQuery {
             : [];
         const branchNames = new Map(branches.map((b) => [b.id, b.name] as [string, string]));
 
-        return { links, usageLinks, imageUrls, stockRows, lastLotRows, branchRows, branchNames };
+        return { links, usageLinks, specRows, imageUrls, stockRows, lastLotRows, branchRows, branchNames };
     }
 
     /** Opciones completas de filtros y orden (se envían con `includeFilters`). */
     async buildFilters(companyId: string) {
         const em = this.dataSource.manager;
-        const [types, qualities, usages] = await Promise.all([
+        const [types, qualities, usages, specs] = await Promise.all([
             em.find(ProductType, {
                 where: { companyId, status: true },
                 select: { id: true, name: true, code: true, kind: true },
@@ -153,7 +161,20 @@ export class ProductListQuery {
                 select: { id: true, code: true, name: true, area: true },
                 order: { name: 'ASC' },
             }),
+            em.find(SpecDefinition, {
+                where: { companyId, status: true },
+                select: { id: true, code: true, name: true, unit: true },
+                order: { name: 'ASC' },
+            }),
         ]);
+
+        const specValueRows: { specId: string; value: string }[] = await em.query(
+            `SELECT DISTINCT ps.spec_definition_id AS "specId", ps.value
+               FROM product_specs ps JOIN products p ON p.id = ps.product_id
+              WHERE p.company_id = $1 AND p.status = true AND ps.value IS NOT NULL
+              ORDER BY ps.value`,
+            [companyId],
+        );
 
         return {
             kinds: Object.values(ProductKind).map((value) => ({
@@ -171,6 +192,8 @@ export class ProductListQuery {
             productTypes: types.map((t) => ({ id: t.id, name: t.name, code: t.code, kind: t.kind })),
             qualities: qualities.map((q) => ({ id: q.id, name: q.name })),
             usages: usages.map((u) => ({ id: u.id, code: u.code, name: u.name, area: u.area })),
+            specs,
+            specValues: specValueRows,
             sortOptions: [
                 { value: 'createdAt', label: 'Más recientes' },
                 { value: 'name', label: 'Nombre' },
@@ -244,7 +267,10 @@ export class ProductListQuery {
                         .orWhere(`lower(p.upc) LIKE :${key}`)
                         .orWhere(`${norm('co.name')} LIKE :${key}`)
                         .orWhere(`${norm('qu.name')} LIKE :${key}`)
-                        .orWhere(modelSearchSql(key));
+                        .orWhere(modelSearchSql(key))
+                        .orWhere(
+                            `EXISTS (SELECT 1 FROM product_specs ps WHERE ps.product_id = "p"."id" AND lower(ps.value) LIKE :${key})`,
+                        );
                     // Un entero también puede ser el código del producto
                     if (isNumericCode(token)) w.orWhere(`p.code = :n${i}`, { [`n${i}`]: Number(token) });
                 }),
@@ -263,6 +289,14 @@ export class ProductListQuery {
                 `EXISTS (SELECT 1 FROM product_usage_links ul WHERE ul.product_id = "p"."id" AND ul.usage_id = :usageId)`,
                 { usageId: query.usageId },
             );
+        }
+        if (query.specDefinitionId) {
+            const cond = ['ps.product_id = "p"."id"', 'ps.spec_definition_id = :specDefinitionId'];
+            if (query.specValue) cond.push('lower(ps.value) = lower(:specValue)');
+            qb.andWhere(`EXISTS (SELECT 1 FROM product_specs ps WHERE ${cond.join(' AND ')})`, {
+                specDefinitionId: query.specDefinitionId,
+                specValue: query.specValue,
+            });
         }
         if (query.stockStatus === 'OUT') qb.andWhere(`${AVAILABLE_SQL} <= 0`);
         if (query.stockStatus === 'LOW') qb.andWhere(`${AVAILABLE_SQL} > 0 AND ${AVAILABLE_SQL} <= p.minStock`);

@@ -8,9 +8,11 @@ import { Color } from './entities/color.entity';
 import { Quality } from './entities/quality.entity';
 import { Brand } from '../devices-replica/entities/brand.entity';
 import { ProductUsage } from './entities/product-usage.entity';
+import { ProductSpec } from '../products/entities/product-spec.entity';
+import { SpecDefinition } from './entities/spec-definition.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([CompanyReplica, ProductType, Color, Quality, Brand, ProductUsage])],
+  imports: [TypeOrmModule.forFeature([CompanyReplica, ProductType, Color, Quality, Brand, ProductUsage, ProductSpec, SpecDefinition])],
   controllers: [ProductCatalogsController],
   providers: [ProductCatalogsService],
   exports: [ProductCatalogsService]

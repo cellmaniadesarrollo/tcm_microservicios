@@ -14,6 +14,8 @@ export interface ListProductsQuery {
     qualityId?: string;
     trackingMode?: TrackingMode;
     stockStatus?: StockStatus;
+    specDefinitionId?: string; // filtrar por una especificación (RAM, ROM...)
+    specValue?: string;        // opcional: valor exacto de esa especificación (8, 128...)
     includeFilters?: boolean | string;
     sortBy?: ProductSortBy;
     sortDir?: 'ASC' | 'DESC';

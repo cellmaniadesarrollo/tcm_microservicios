@@ -29,7 +29,6 @@ export class CreateColorDto {
 }
 
 export class CreateQualityDto {
-    @Transform(upper) @Matches(/^[A-Z0-9_]{2,30}$/) code!: string;
     @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
 }
 
@@ -38,7 +37,11 @@ export class CreateProductNameDto {
 }
 
 export class CreateProductUsageDto {
-    @Transform(upper) @Matches(/^[A-Z0-9_]{2,50}$/) code!: string;
     @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
     @IsEnum(WarehouseArea) area!: WarehouseArea;
+}
+
+export class CreateSpecDefinitionDto {
+    @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
+    @IsOptional() @Transform(trim) @IsString() @MaxLength(20) unit?: string;
 }

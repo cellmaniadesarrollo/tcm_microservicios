@@ -34,6 +34,7 @@ export class ProductDetailQuery {
                 quality: true,
                 compatibleModels: { model: { brand: true } },
                 usages: { usage: true },
+                specs: { specDefinition: true },
             },
         });
         if (!product) throw new RpcException(new NotFoundException('El producto no existe'));

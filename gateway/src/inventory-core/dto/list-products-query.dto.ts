@@ -40,4 +40,13 @@ export class ListProductsQueryDto {
     @Transform(({ value }) => value === true || value === 'true')
     @IsBoolean()
     includeFilters?: boolean;
+
+    @IsOptional()
+    @IsUUID('4', { message: 'La especificación no es válida' })
+    specDefinitionId?: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(100)
+    specValue?: string;
 }
