@@ -15,7 +15,6 @@ import { TechnicalModelsSyncService } from './technical-models-sync.service';
 @Module({
     imports: [
         ConfigModule,
-        KafkaModule,
         TypeOrmModule.forFeature([Brand, Model, ModelTechnicalCode]),
         // Ajusta urls/queue a como ya registras SCRAPER_RPC hoy
         ClientsModule.register([
