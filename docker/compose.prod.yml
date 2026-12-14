@@ -105,6 +105,7 @@ services:
           ms.order.invoice.emission.requested
           ms.billing.invoice.status.updated
           ms.catalog.model.created
+          ms.catalog.model.updated
           ms.catalog.model.technical.updated
           ms.order.core.invoice.emission.requested
           ms.inventory.core
