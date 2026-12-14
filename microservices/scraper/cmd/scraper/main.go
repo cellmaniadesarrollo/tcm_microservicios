@@ -12,7 +12,7 @@ import (
 	_ "time/tzdata" // zonas horarias dentro del binario (imágenes Docker mínimas)
 
 	"github.com/tu-org/tcm-scraper/internal/config"
-	"github.com/tu-org/tcm-scraper/internal/events" // NUEVO
+	"github.com/tu-org/tcm-scraper/internal/events"
 	"github.com/tu-org/tcm-scraper/internal/gsmarena"
 	"github.com/tu-org/tcm-scraper/internal/ingest"
 	"github.com/tu-org/tcm-scraper/internal/messaging"
@@ -39,6 +39,11 @@ func main() {
 	}
 	log.Info("mongo conectado", "db", cfg.MongoDB)
 
+	if err := st.EnsureManualIndexes(ctx); err != nil {
+		log.Error("índices", "err", err)
+		os.Exit(1)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -59,7 +64,7 @@ func main() {
 		}
 	}()
 
-	// NUEVO: publisher de Kafka (tiempo real)
+	// Publisher de Kafka (tiempo real)
 	pub := events.NewPublisher(cfg.KafkaBrokers, log)
 
 	gs := gsmarena.NewClient(cfg.ScrapeDelay)
@@ -76,6 +81,9 @@ func main() {
 	consumer := messaging.NewConsumer(cfg.RabbitURL, cfg.RabbitQueue)
 	consumer.Handle("sync_technical_models", messaging.TechnicalModelsHandler(st, cfg.InternalSecret))
 	consumer.Handle("sync_models", messaging.ModelsHandler(st, cfg.InternalSecret))
+	consumer.Handle("create_manual_brand", messaging.CreateManualBrandHandler(st, cfg.InternalSecret))
+	consumer.Handle("create_manual_model", messaging.CreateManualModelHandler(st, pub, cfg.InternalSecret))
+	consumer.Handle("update_manual_model", messaging.UpdateManualModelHandler(st, pub, cfg.InternalSecret))
 
 	consumerDone := make(chan struct{})
 	go func() {
@@ -104,10 +112,10 @@ func main() {
 		log.Warn("el consumer no terminó a tiempo")
 	}
 
-	pub.Close() // NUEVO: después del crawler, que es quien publica
+	pub.Close() // Después del crawler y consumer, que son quienes publican
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	_ = st.Close(shutdownCtx)
-}
+} 
