@@ -76,12 +76,13 @@ services:
           ms.order.invoice.emission.requested \
           ms.catalog.model.created \
           ms.catalog.model.technical.updated \
+          ms.catalog.model.updated \
           ms.inventory.core \
           ms.inventory.core.product.upserted \
           ms.inventory.core.lot.upserted \
           ms.client.customer.upserted \
           ms.client.billing.upserted \
-          ms.order.core.invoice.emission.requested \
+          ms.order.core.invoice.emission.requested \          
           ms.billing.invoice.status.updated; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
             --create --if-not-exists --topic $$TOPIC \

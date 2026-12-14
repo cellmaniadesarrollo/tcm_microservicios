@@ -12,6 +12,7 @@ import (
 
 const (
 	TopicModelCreated     = "ms.catalog.model.created"
+	TopicModelUpdated     = "ms.catalog.model.updated"
 	TopicModelTechnicalUp = "ms.catalog.model.technical.updated"
 )
 
@@ -29,13 +30,18 @@ type BrandPayload struct {
 }
 
 type ModelCreated struct {
-	NumericID   int64        `json:"numericId"`
-	SourceID    string       `json:"sourceId"`
-	Name        string       `json:"name"`
-	ImgURL      string       `json:"imgUrl"`
-	Description string       `json:"description"`
-	Brand       BrandPayload `json:"brand"`
+	NumericID       int64        `json:"numericId"`
+	SourceID        string       `json:"sourceId"`
+	Source          string       `json:"source"`
+	Category        string       `json:"category,omitempty"`
+	Name            string       `json:"name"`
+	ImgURL          string       `json:"imgUrl"`
+	Description     string       `json:"description"`
+	TechnicalModels []string     `json:"technicalModels,omitempty"`
+	Brand           BrandPayload `json:"brand"`
 }
+
+type ModelUpdated = ModelCreated
 
 type ModelTechnical struct {
 	SourceID        string   `json:"sourceId"`

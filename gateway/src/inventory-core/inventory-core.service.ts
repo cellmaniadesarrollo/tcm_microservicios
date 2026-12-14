@@ -66,6 +66,6 @@ export class InventoryCoreService {
         return this.inventoryClient.send('create_catalog_item', { catalog, dto, user });
     }
     deleteCatalogItem(catalog: string, id: string, user: UserCtx) {
-        return
+        return this.inventoryClient.send('delete_catalog_item', { catalog, id, user });
     }
 }
