@@ -5,6 +5,7 @@ import { BranchReplica } from '../../companies/entities/branch-replica.entity';
 import { ProductKind } from '../../common/enums/product-kind.enum';
 import { ProductType } from '../../product-catalogs/entities/product-type.entity';
 import { Quality } from '../../product-catalogs/entities/quality.entity';
+import { Condition } from '../../product-catalogs/entities/condition.entity';
 import { ProductUsage } from '../../product-catalogs/entities/product-usage.entity';
 import {
     DEFAULT_PAGE_SIZE,
@@ -145,13 +146,18 @@ export class ProductListQuery {
     /** Opciones completas de filtros y orden (se envían con `includeFilters`). */
     async buildFilters(companyId: string) {
         const em = this.dataSource.manager;
-        const [types, qualities, usages, specs] = await Promise.all([
+        const [types, qualities, conditions, usages, specs] = await Promise.all([
             em.find(ProductType, {
                 where: { companyId, status: true },
                 select: { id: true, name: true, code: true, kind: true },
                 order: { name: 'ASC' },
             }),
             em.find(Quality, {
+                where: { companyId, status: true },
+                select: { id: true, name: true },
+                order: { name: 'ASC' },
+            }),
+            em.find(Condition, {
                 where: { companyId, status: true },
                 select: { id: true, name: true },
                 order: { name: 'ASC' },
@@ -191,6 +197,7 @@ export class ProductListQuery {
             })),
             productTypes: types.map((t) => ({ id: t.id, name: t.name, code: t.code, kind: t.kind })),
             qualities: qualities.map((q) => ({ id: q.id, name: q.name })),
+            conditions: conditions.map((c) => ({ id: c.id, name: c.name })),
             usages: usages.map((u) => ({ id: u.id, code: u.code, name: u.name, area: u.area })),
             specs,
             specValues: specValueRows,
@@ -241,6 +248,7 @@ export class ProductListQuery {
             .innerJoin('p.productType', 'pt').addSelect(['pt.id', 'pt.name', 'pt.code'])
             .leftJoin('p.color', 'co').addSelect(['co.id', 'co.name', 'co.hex'])
             .leftJoin('p.quality', 'qu').addSelect(['qu.id', 'qu.name'])
+            .leftJoin('p.condition', 'cd').addSelect(['cd.id', 'cd.name', 'cd.code'])
             // Stock total por producto (una fila por producto: no duplica filas)
             .leftJoin(
                 `(SELECT product_id, SUM(on_hand) AS on_hand, SUM(reserved) AS reserved
@@ -267,6 +275,7 @@ export class ProductListQuery {
                         .orWhere(`lower(p.upc) LIKE :${key}`)
                         .orWhere(`${norm('co.name')} LIKE :${key}`)
                         .orWhere(`${norm('qu.name')} LIKE :${key}`)
+                        .orWhere(`${norm('cd.name')} LIKE :${key}`)
                         .orWhere(modelSearchSql(key))
                         .orWhere(
                             `EXISTS (SELECT 1 FROM product_specs ps WHERE ps.product_id = "p"."id" AND lower(ps.value) LIKE :${key})`,
@@ -283,6 +292,7 @@ export class ProductListQuery {
         if (query.productTypeId) qb.andWhere('p.productTypeId = :productTypeId', { productTypeId: query.productTypeId });
         if (query.kind) qb.andWhere('p.kind = :kind', { kind: query.kind });
         if (query.qualityId) qb.andWhere('p.qualityId = :qualityId', { qualityId: query.qualityId });
+        if (query.conditionId) qb.andWhere('p.conditionId = :conditionId', { conditionId: query.conditionId });
         if (query.trackingMode) qb.andWhere('p.trackingMode = :trackingMode', { trackingMode: query.trackingMode });
         if (query.usageId) {
             qb.andWhere(

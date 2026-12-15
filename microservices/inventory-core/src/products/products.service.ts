@@ -33,6 +33,8 @@ import { normalizeInstallationPrice } from './helpers/installation-price.helper'
 import { normalizeSpecs } from './helpers/product-spec.helpers';
 import { SpecDefinition } from '../product-catalogs/entities/spec-definition.entity';
 import { ProductSpec } from './entities/product-spec.entity';
+import { Condition } from '../product-catalogs/entities/condition.entity';
+import { DEFAULT_CONDITION_CODE } from './constants/product.constants';
 
 // Compatibilidad: otros módulos pueden seguir importando estos tipos desde products.service
 export * from './types/product-list.types';
@@ -107,6 +109,23 @@ export class ProductsService {
                     if (!ok) {
                         throw new RpcException(new BadRequestException('La calidad no existe o está inactiva'));
                     }
+                }
+
+                // 3b. Condición (obligatoria: si no llega, "Nuevo")
+                const condition = await em.findOne(Condition, {
+                    where: dto.conditionId
+                        ? { id: dto.conditionId, companyId, status: true }
+                        : { companyId, code: DEFAULT_CONDITION_CODE, status: true },
+                    select: { id: true },
+                });
+                if (!condition) {
+                    throw new RpcException(
+                        new BadRequestException(
+                            dto.conditionId
+                                ? 'La condición no existe o está inactiva'
+                                : 'No existe la condición "Nuevo" para esta empresa',
+                        ),
+                    );
                 }
 
                 // 4. Modelos compatibles
@@ -186,6 +205,7 @@ export class ProductsService {
                             productTypeId: type.id,
                             colorId: dto.colorId,
                             qualityId: dto.qualityId,
+                            conditionId: condition.id,
                             minStock: dto.minStock ?? 0,
                             installationPrice,
                             // Valores por defecto para nuevos lotes
@@ -324,6 +344,14 @@ export class ProductsService {
                     if (!ok) throw bad('La calidad no existe o está inactiva');
                 }
                 set('qualityId', dto.qualityId);
+            }
+            if (dto.conditionId !== undefined) {
+                if (dto.conditionId === null) throw bad('La condición es obligatoria');
+                const ok = await em.exists(Condition, {
+                    where: { id: dto.conditionId, companyId, status: true },
+                });
+                if (!ok) throw bad('La condición no existe o está inactiva');
+                set('conditionId', dto.conditionId);
             }
 
             // ── Campos simples ──
@@ -472,7 +500,6 @@ export class ProductsService {
         void this.outbox.dispatchNow(outboxIds);
         return result;
     }
-
     // ───────────────────────── Desactivar / reactivar ─────────────────────────
 
     async remove(id: string, companyId: string, userId: string) {

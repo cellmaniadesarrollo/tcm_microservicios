@@ -12,6 +12,7 @@ export interface ListProductsQuery {
     kind?: ProductKind;
     usageId?: string;
     qualityId?: string;
+    conditionId?: string;
     trackingMode?: TrackingMode;
     stockStatus?: StockStatus;
     specDefinitionId?: string; // filtrar por una especificación (RAM, ROM...)
