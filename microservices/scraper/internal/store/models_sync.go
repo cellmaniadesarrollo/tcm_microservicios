@@ -15,18 +15,20 @@ type ModelBrand struct {
 
 // ModelRow es un dispositivo del listado. No exige ficha descargada.
 type ModelRow struct {
-	NumericID   int64      `bson:"numeric_id"  json:"numericId"`
-	SourceID    string     `bson:"source_id"   json:"sourceId"`
-	Name        string     `bson:"name"        json:"name"`
-	ImgURL      string     `bson:"img_url"     json:"imgUrl"`
-	Description string     `bson:"description" json:"description"`
-	Brand       ModelBrand `bson:"brand"       json:"brand"`
+	NumericID   int64      `bson:"numeric_id"         json:"numericId"`
+	SourceID    string     `bson:"source_id"          json:"sourceId"`
+	Source      string     `bson:"source"             json:"source"`
+	Name        string     `bson:"name"               json:"name"`
+	ImgURL      string     `bson:"img_url"            json:"imgUrl"`
+	Description string     `bson:"description"        json:"description"`
+	Category    string     `bson:"category,omitempty" json:"category,omitempty"`
+	Brand       ModelBrand `bson:"brand"              json:"brand"`
 }
 
 // ListModels devuelve dispositivos paginados por cursor (numeric_id ascendente).
 func (s *Store) ListModels(ctx context.Context, afterNumericID int64, limit int64) ([]ModelRow, error) {
 	filter := bson.M{
-		"source":     SourceGSMArena,
+		"source":     allSources,
 		"numeric_id": bson.M{"$gt": afterNumericID},
 	}
 
@@ -34,8 +36,8 @@ func (s *Store) ListModels(ctx context.Context, afterNumericID int64, limit int6
 		SetSort(bson.D{{Key: "numeric_id", Value: 1}}).
 		SetLimit(limit).
 		SetProjection(bson.M{
-			"numeric_id": 1, "source_id": 1, "name": 1,
-			"img_url": 1, "description": 1,
+			"numeric_id": 1, "source_id": 1, "source": 1, "name": 1,
+			"img_url": 1, "description": 1, "category": 1,
 			"brand.id": 1, "brand.source_id": 1, "brand.name": 1,
 		})
 

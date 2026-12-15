@@ -73,3 +73,6 @@ export function mapSpecs(specs: ProductSpec[]) {
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+export const mapCondition = (p: Product) =>
+    p.condition ? { id: p.condition.id, name: p.condition.name, code: p.condition.code } : null;

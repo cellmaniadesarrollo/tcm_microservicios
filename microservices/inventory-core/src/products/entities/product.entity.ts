@@ -13,6 +13,7 @@ import { ProductModel } from './product-model.entity';
 import { ProductImage } from './product-image.entity';
 import { ProductUsageLink } from './product-usage-link.entity';
 import { ProductSpec } from './product-spec.entity';
+import { Condition } from '../../product-catalogs/entities/condition.entity';
 
 /**
  * Producto (SKU) = ficha de catálogo. No guarda existencias, costos ni
@@ -164,4 +165,12 @@ export class Product {
 
     @OneToMany(() => ProductSpec, (s) => s.product, { cascade: true })
     specs!: ProductSpec[];
+
+    /** Nullable en BD solo por la migración inicial; el servicio siempre la asigna (por defecto "Nuevo"). */
+    @Column({ name: 'condition_id', type: 'uuid', nullable: true })
+    conditionId?: string;
+
+    @ManyToOne(() => Condition, { onDelete: 'RESTRICT', nullable: true })
+    @JoinColumn({ name: 'condition_id' })
+    condition?: Condition;
 }

@@ -12,6 +12,7 @@ import (
 
 const (
 	TopicModelCreated     = "ms.catalog.model.created"
+	TopicModelUpdated     = "ms.catalog.model.updated"
 	TopicModelTechnicalUp = "ms.catalog.model.technical.updated"
 )
 
@@ -29,13 +30,18 @@ type BrandPayload struct {
 }
 
 type ModelCreated struct {
-	NumericID   int64        `json:"numericId"`
-	SourceID    string       `json:"sourceId"`
-	Name        string       `json:"name"`
-	ImgURL      string       `json:"imgUrl"`
-	Description string       `json:"description"`
-	Brand       BrandPayload `json:"brand"`
+	NumericID       int64        `json:"numericId"`
+	SourceID        string       `json:"sourceId"`
+	Source          string       `json:"source"`
+	Category        string       `json:"category,omitempty"`
+	Name            string       `json:"name"`
+	ImgURL          string       `json:"imgUrl"`
+	Description     string       `json:"description"`
+	TechnicalModels []string     `json:"technicalModels,omitempty"`
+	Brand           BrandPayload `json:"brand"`
 }
+
+type ModelUpdated = ModelCreated
 
 type ModelTechnical struct {
 	SourceID        string   `json:"sourceId"`
@@ -69,6 +75,9 @@ func NewPublisher(brokers string, log *slog.Logger) *Publisher {
 // Publish nunca devuelve error al llamador: lo registra y sigue.
 func (p *Publisher) Publish(ctx context.Context, topic, key, eventType string, data any) {
 	if p == nil || p.w == nil {
+		if p != nil && p.log != nil {
+			p.log.Warn("kafka desactivado: evento descartado", "topic", topic, "key", key, "eventType", eventType)
+		}
 		return
 	}
 	body, err := json.Marshal(Envelope{
@@ -78,13 +87,21 @@ func (p *Publisher) Publish(ctx context.Context, topic, key, eventType string, d
 		Data:       data,
 	})
 	if err != nil {
-		p.log.Error("kafka marshal", "topic", topic, "err", err)
+		if p.log != nil {
+			p.log.Error("kafka marshal", "topic", topic, "key", key, "eventType", eventType, "err", err)
+		}
 		return
 	}
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := p.w.WriteMessages(pctx, kafka.Message{Topic: topic, Key: []byte(key), Value: body}); err != nil {
-		p.log.Error("kafka publish", "topic", topic, "key", key, "err", err)
+		if p.log != nil {
+			p.log.Error("kafka publish", "topic", topic, "key", key, "eventType", eventType, "err", err)
+		}
+		return
+	}
+	if p.log != nil {
+		p.log.Info("kafka publish ok", "topic", topic, "key", key, "eventType", eventType)
 	}
 }
 

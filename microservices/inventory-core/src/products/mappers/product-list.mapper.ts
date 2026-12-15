@@ -6,6 +6,7 @@ import { mapBranchStock } from './branch-stock.mapper';
 import {
     mapBrands,
     mapColor,
+    mapCondition,
     mapProductDefaults,
     mapQuality,
     mapStock,
@@ -49,6 +50,7 @@ export function mapProductListItems(rows: Product[], extras: ProductListExtras) 
             type: mapType(p),
             color: mapColor(p),
             quality: mapQuality(p),
+            condition: mapCondition(p),
             brands: mapBrands(productLinks),
             models: productLinks.map((l) => ({ id: l.model.models_id, name: l.model.models_name })),
             usages: mapUsages(usagesByProduct.get(p.id) ?? []),
