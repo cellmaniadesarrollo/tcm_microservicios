@@ -9,14 +9,17 @@ const PAYMENTS: Record<string, string> = {
     '21': 'ENDOSO DE TITULOS',
 };
 
-/** Evento billing.receipt.created -> cuerpo de POST /api/print (tipo RECIBO). */
+type OpenBoxItem = { description: string; total: number; condition?: string };
+
+/** Evento billing.receipt.created / billing.document.print -> cuerpo de POST /api/print (tipo RECIBO). */
 export function buildReceiptPrintPayload(d: any) {
-    const openBox: Array<{ description: string; total: number }> = Array.isArray(d.openBoxItems)
-        ? d.openBoxItems
-        : [];
+    const openBox: OpenBoxItem[] = Array.isArray(d.openBoxItems) ? d.openBoxItems : [];
+    const format = ['FULL', 'MINIMAL', 'WARRANTY'].includes(d.format) ? d.format : 'FULL';
+    const withWarranty = openBox.length > 0 && format !== 'MINIMAL';
 
     return {
         tipo_documento: 'RECIBO',
+        formato: format,
         numero_factura: String(d.number),
         fecha_emision: String(d.issueDate),
         cliente_nombre: d.buyerName || 'CONSUMIDOR FINAL',
@@ -32,14 +35,13 @@ export function buildReceiptPrintPayload(d: any) {
         subtotal: Number(d.subtotal),
         iva: 0,
         total: Number(d.total),
-
-        // NUEVO: garantía OPEN BOX (null si no hay productos OPEN BOX)
-        garantia: openBox.length
+        garantia: withWarranty
             ? {
                 tipo: 'OPEN_BOX',
                 items: openBox.map((i) => ({
                     descripcion: String(i.description ?? ''),
                     total: Number(i.total),
+                    condicion: i.condition ?? 'OPEN_BOX',
                 })),
                 numero: String(d.number),
                 fecha: String(d.issueDate),

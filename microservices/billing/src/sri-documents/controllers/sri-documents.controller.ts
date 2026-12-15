@@ -66,6 +66,7 @@ export class SriDocumentsController {
 
   @MessagePattern({ cmd: 'print_document' })
   printDocument(@Payload() d: any) {
-    return this.printRequests.request(d.user.companyId, d.documentId, 'INVOICE');
+    const format = d.format === 'MINIMAL' ? 'MINIMAL' : 'FULL';
+    return this.printRequests.request(d.user.companyId, d.documentId, 'INVOICE', format);
   }
 }

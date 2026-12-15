@@ -4,6 +4,13 @@ const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false });
 const list = (v: any): any[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const num = (v: any) => Number(v ?? 0);
 
+// NUEVO
+const norm = (s?: string | null) => (s ?? '').trim().toUpperCase().replace(/[\s_-]+/g, ' ');
+const OPEN_BOX: Record<string, string> = {
+    'OPEN BOX': 'OPEN_BOX',
+    'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
+};
+
 const IVA: Record<string, string> = {
     '0': '0%', '2': '12%', '3': '14%', '4': '15%', '5': '5%',
     '6': 'No objeto', '7': 'Exento', '8': 'diferenciado', '10': '13%',
@@ -37,7 +44,12 @@ function fmtDateTime(v?: string | Date): string {
 }
 
 /** Convierte la factura autorizada al cuerpo que espera POST /api/print del servidor de impresión. */
-export function buildPrintPayload(xml: string, authorizedAt?: string | Date) {
+export function buildPrintPayload(
+    xml: string,
+    authorizedAt?: string | Date,
+    format: 'FULL' | 'MINIMAL' = 'FULL',
+    extra?: { qualityByCode?: Record<string, string>; sellerName?: string }, // NUEVO
+) {
     const parsed = parser.parse(decode(xml));
     const root = parsed.factura;
     if (!root) throw new Error('Solo se imprimen facturas (el XML no es <factura>)');
@@ -50,9 +62,26 @@ export function buildPrintPayload(xml: string, authorizedAt?: string | Date) {
     const ivaRate = impuestosIva.find((i: any) => num(i.valor) > 0) ?? impuestosIva[0];
     const pago = list(info.pagos?.pago)[0];
 
+    // NUEVO
+    const items = list(root.detalles?.detalle).map((d: any) => ({
+        cantidad: num(d.cantidad),
+        descripcion: String(d.descripcion ?? ''),
+        sku: d.codigoPrincipal ? String(d.codigoPrincipal) : null,
+        precio_unitario: num(d.precioUnitario),
+        total: num(d.precioTotalSinImpuesto),
+    }));
+
+    // NUEVO
+    const openBox = items.flatMap((i) => {
+        const c = i.sku ? OPEN_BOX[norm(extra?.qualityByCode?.[i.sku])] : undefined;
+        return c ? [{ descripcion: i.descripcion, total: i.total, condicion: c }] : [];
+    });
+    const numero = `${t.estab}-${t.ptoEmi}-${t.secuencial}`; // NUEVO
+
     return {
         tipo_documento: 'FACTURA',
-        numero_factura: `${t.estab}-${t.ptoEmi}-${t.secuencial}`,
+        formato: format,
+        numero_factura: numero,
         fecha_emision: info.fechaEmision,
         ruc_emisor: t.ruc,
         nombre_comercial: t.nombreComercial ?? t.razonSocial,
@@ -67,17 +96,24 @@ export function buildPrintPayload(xml: string, authorizedAt?: string | Date) {
         clave_acceso: t.claveAcceso,
         cliente_nombre: info.razonSocialComprador,
         cliente_identificacion: info.identificacionComprador,
-        items: list(root.detalles?.detalle).map((d: any) => ({
-            cantidad: num(d.cantidad),
-            descripcion: String(d.descripcion ?? ''),
-            sku: d.codigoPrincipal ? String(d.codigoPrincipal) : null,
-            precio_unitario: num(d.precioUnitario),
-            total: num(d.precioTotalSinImpuesto),
-        })),
+        items, // CAMBIO: antes era el .map en línea
         subtotal: num(info.totalSinImpuestos),
         iva,
         iva_porcentaje: IVA[ivaRate?.codigoPorcentaje] ?? '',
         total: num(info.importeTotal),
         forma_pago: PAYMENTS[pago?.formaPago] ?? 'SIN UTILIZACION DEL SISTEMA FINANCIERO',
+        // NUEVO
+        garantia: openBox.length && format !== 'MINIMAL'
+            ? {
+                tipo: 'OPEN_BOX',
+                items: openBox,
+                numero,
+                fecha: info.fechaEmision,
+                cliente_nombre: info.razonSocialComprador,
+                cliente_identificacion: info.identificacionComprador ?? null,
+                vendedor_nombre: extra?.sellerName ?? null,
+                vendedor_identificacion: null,
+            }
+            : null,
     };
 }

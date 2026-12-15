@@ -66,7 +66,15 @@ export class BillingEventsListener {
                 ? String(d.number ?? '').slice(0, 3) || '001'
                 : String(d.series ?? '').slice(0, 3) || '001',
             label: `${d.kind} ${d.number} (reimpresión)`,
-            build: () => (isInvoice ? buildPrintPayload(d.xml, d.authorizedAt) : buildReceiptPrintPayload(d)),
+            // CAMBIO: se pasa qualityByCode y sellerName
+            build: () => {
+                const p = isInvoice
+                    ? buildPrintPayload(d.xml, d.authorizedAt, d.format === 'MINIMAL' ? 'MINIMAL' : 'FULL',
+                        { qualityByCode: d.qualityByCode, sellerName: d.sellerName })
+                    : buildReceiptPrintPayload(d);
+                this.logger.log(`GARANTIA ${d.number}: ${JSON.stringify((p as any).garantia)}`);
+                return p;
+            },
         });
     }
 
@@ -95,7 +103,11 @@ export class BillingEventsListener {
                 companyId: d.companyId,
                 establishment: String(d.number ?? '').slice(0, 3) || '001',
                 label: `FACTURA ${d.number}`,
-                build: () => buildPrintPayload(d.xml, d.authorizedAt),
+                // CAMBIO: se pasa qualityByCode y sellerName
+                build: () => buildPrintPayload(d.xml, d.authorizedAt, 'FULL', {
+                    qualityByCode: d.qualityByCode,
+                    sellerName: d.sellerName,
+                }),
             });
         }
 

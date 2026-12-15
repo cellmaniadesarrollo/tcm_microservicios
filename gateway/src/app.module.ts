@@ -26,6 +26,7 @@ import { BillingDiscountsModule } from './billing-discounts/billing-discounts.mo
 import { ShopifySyncModule } from './shopify-sync/shopify-sync.module';
 import { BillingServicesModule } from './billing-services/billing-services.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
+import { BillingPaymentChecksModule } from './billing-payment-checks/billing-payment-checks.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
     ShopifySyncModule,
     BillingServicesModule,
     DeviceIntakesModule,
+    BillingPaymentChecksModule,
   ],
   controllers: [AppController],
   providers: [AppService],

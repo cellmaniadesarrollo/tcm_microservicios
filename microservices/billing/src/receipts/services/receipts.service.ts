@@ -20,6 +20,7 @@ const toCents = (n: number) => Math.round(n * 100 + Number.EPSILON);
 const money = (cents: number) => (cents / 100).toFixed(2);
 
 import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
+import { findOpenBoxItems } from '../helpers/open-box.helper';
 
 @Injectable()
 export class ReceiptsService {
@@ -104,34 +105,11 @@ export class ReceiptsService {
     }
   }
 
-  /** Líneas del recibo cuyo producto tiene calidad OPEN BOX. */
-  private async openBoxItems(r: Receipt) {
-    const lines = r.lines ?? [];
-    const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
-    if (!ids.length) return [];
-
-    const products = await this.ds
-      .getRepository(ProductReplica)
-      .find({ where: { id: In(ids), companyId: r.companyId } });
-      console.log('OPENBOX check', {
-        ids,
-        products: products.map((p) => ({ id: p.id, q: p.qualityName })),
-      });
-    const openBoxIds = new Set(
-      products
-        .filter((p) => p.qualityName?.trim().toUpperCase() === 'OPEN BOX')
-        .map((p) => p.id),
-    );
-
-    return lines
-      .filter((l) => l.productId && openBoxIds.has(l.productId))
-      .map((l) => ({
-        description: l.description,
-        mainCode: l.mainCode,
-        total: Number(l.lineTotal),
-      }));
+  /** Líneas del recibo cuyo producto tiene calidad OPEN BOX u ORIGINAL OPEN BOX. */
+  private openBoxItems(r: Receipt) {
+    return findOpenBoxItems(this.ds, r.companyId, r.lines ?? []);
   }
-
+  
   private present(r: Receipt, replayed: boolean) {
     return {
       ...r,
