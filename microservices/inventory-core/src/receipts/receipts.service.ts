@@ -1092,7 +1092,93 @@ export class ReceiptsService {
             })),
         };
     }
+    /** Modelos compatibles por producto (compartido por list y getDetail). */
+    private async loadModelsByProduct(productIds: string[]) {
+        const map = new Map<string, Array<{ id: number; name: string; brand: string }>>();
+        if (!productIds.length) return map;
 
+        const rows: Array<{ productId: string; modelId: number; modelName: string; brandName: string }> =
+            await this.dataSource.manager.query(
+                `SELECT pm.product_id AS "productId", mo.models_id AS "modelId",
+                    mo.models_name AS "modelName", br.brands_name AS "brandName"
+             FROM product_models pm
+             JOIN models mo ON mo.models_id = pm.model_id
+             JOIN brands br ON br.brands_id = mo.models_brands_id
+             WHERE pm.product_id = ANY($1)
+             ORDER BY br.brands_name, mo.models_name`,
+                [productIds],
+            );
+
+        for (const m of rows) {
+            const list = map.get(m.productId) ?? [];
+            list.push({ id: m.modelId, name: m.modelName, brand: m.brandName });
+            map.set(m.productId, list);
+        }
+        return map;
+    }
+
+    /** Resumen simple de las líneas de cada ingreso del listado. */
+    private async loadListLines(receiptIds: string[]) {
+        type ListLine = {
+            lineNo: number;
+            sku: string | null;
+            name: string;
+            quantity: number;
+            models: Array<{ id: number; name: string; brand: string }>;
+        };
+        const out = new Map<string, ListLine[]>();
+        if (!receiptIds.length) return out;
+
+        const lines = await this.dataSource.manager.find(ReceiptLine, {
+            where: { receiptId: In(receiptIds) },
+            relations: { product: { productName: true } },
+            select: {
+                id: true, receiptId: true, lineNo: true, quantity: true,
+                description: true, productId: true,
+                product: { id: true, sku: true, productName: { id: true, name: true } },
+            },
+            order: { lineNo: 'ASC' },
+        });
+
+        const productIds = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
+        const modelsByProduct = await this.loadModelsByProduct(productIds);
+
+        for (const l of lines) {
+            const list = out.get(l.receiptId) ?? [];
+            list.push({
+                lineNo: l.lineNo,
+                sku: l.product?.sku ?? null,
+                // Sin producto (línea sin inventario): se muestra el concepto del documento
+                name: l.product?.productName?.name ?? l.description ?? '—',
+                quantity: l.quantity,
+                models: l.productId ? (modelsByProduct.get(l.productId) ?? []) : [],
+            });
+            out.set(l.receiptId, list);
+        }
+        return out;
+    }
+
+    /** Documento escaneado de cada ingreso, con URL firmada (30 min). */
+    private async loadListDocuments(receiptIds: string[]) {
+        const out = new Map<string, { url: string; mimeType: string; originalName: string }>();
+        if (!receiptIds.length) return out;
+
+        const docs = await this.dataSource.manager.find(ReceiptAttachment, {
+            where: { receiptId: In(receiptIds), kind: AttachmentKind.DOCUMENT },
+            select: { id: true, receiptId: true, fileKey: true, mimeType: true, originalName: true },
+        });
+
+        await Promise.all(
+            docs.map(async (d) => {
+                out.set(d.receiptId, {
+                    url: await this.s3.getPresignedUrl(d.fileKey),
+                    mimeType: d.mimeType,
+                    originalName: d.originalName,
+                });
+            }),
+        );
+        return out;
+    }
     async list(query: ListReceiptsQuery, companyId: string) {
         const bad400 = (m: string) => bad(m);
 
@@ -1203,6 +1289,13 @@ export class ReceiptsService {
             .offset((page - 1) * limit)
             .limit(limit)
             .getRawMany();
+
+        const receiptIds = rows.map((r) => r.id as string);
+        const [linesByReceipt, documentByReceipt] = await Promise.all([
+            this.loadListLines(receiptIds),
+            this.loadListDocuments(receiptIds),
+        ]);
+
         const includeFilters = query.includeFilters === true || query.includeFilters === 'true';
         return {
             items: rows.map((r) => ({
@@ -1220,6 +1313,8 @@ export class ReceiptsService {
                 linesCount: Number(r.linesCount),
                 unitsCount: Number(r.unitsCount),
                 hasDocument: r.hasDocument === true || r.hasDocument === 't',
+                document: documentByReceipt.get(r.id) ?? null,
+                products: linesByReceipt.get(r.id) ?? [],
                 createdAt: r.createdAt,
                 createdById: r.createdById,
                 verifiedAt: r.verifiedAt ?? null,
