@@ -18,18 +18,18 @@ const conflict = (m: string) => new RpcException(new ConflictException(m));
 interface BuildOpts { lotCode?: number; lotId?: string; unitId?: string }
 
 /**
- * Buscador de productos para ventas. Solo devuelve lo que tiene stock disponible
- * EN LA SUCURSAL del usuario (lotes y unidades de esa sucursal).
+- Buscador de productos para ventas. Solo devuelve lo que tiene stock disponible
+- EN LA SUCURSAL del usuario (lotes y unidades de esa sucursal).
  *
- * Detección (en este orden):
- *  1. lotCode (solo lector)  -> SKU exacto + lote exacto
- *  2. 15 dígitos             -> IMEI (producto + lote + unidad)
- *  3. "#texto"               -> UPC exacto (puede devolver varios)
- *  4. coincide con un SKU    -> SKU exacto (todos sus lotes con stock)
- *  5. lector sin coincidencia-> error "no existe"
- *  6. resto                  -> búsqueda por palabras (AND entre palabras, OR entre campos)
+- Detección (en este orden):
+-  1. lotCode (solo lector)  -> SKU exacto + lote exacto
+-  2. 15 dígitos             -> IMEI (producto + lote + unidad)
+-  3. "#texto"               -> UPC exacto (puede devolver varios)
+-  4. coincide con un SKU    -> SKU exacto (todos sus lotes con stock)
+-  5. lector sin coincidencia-> error "no existe"
+-  6. resto                  -> búsqueda por palabras (AND entre palabras, OR entre campos)
  *
- * No devuelve unitCost. billableInSales es informativo: la decisión de facturar es de billing.
+- No devuelve unitCost. billableInSales es informativo: la decisión de facturar es de billing.
  */
 @Injectable()
 export class SaleSearchQuery {
@@ -149,6 +149,7 @@ export class SaleSearchQuery {
             .innerJoin('p.productType', 'pt')
             .leftJoin('p.color', 'co')
             .leftJoin('p.quality', 'qu')
+            .leftJoin('p.condition', 'cd')
             .select('p.id', 'id')
             .where('p.companyId = :companyId', { companyId })
             .andWhere('p.status = true')
@@ -170,6 +171,7 @@ export class SaleSearchQuery {
                         .orWhere(`lower(p.upc) LIKE :${key}`)
                         .orWhere(`${norm('co.name')} LIKE :${key}`)
                         .orWhere(`${norm('qu.name')} LIKE :${key}`)
+                        .orWhere(`${norm('cd.name')} LIKE :${key}`)
                         .orWhere(modelSearchSql(key));
                     if (isNumericCode(token)) w.orWhere(`p.code = :n${i}`, { [`n${i}`]: Number(token) });
                 }),
@@ -351,6 +353,9 @@ export class SaleSearchQuery {
                         typeName: (p.typeName as string) ?? null,
                         colorName: (p.colorName as string) ?? null,
                         qualityName: (p.qualityName as string) ?? null,
+                        condition: p.conditionName
+                            ? { code: p.conditionCode as string, name: p.conditionName as string }
+                            : null,
                         brands: [...new Set(models.map((m) => m.brand))],
                         models,
                         specs, // NUEVO
@@ -374,6 +379,7 @@ export class SaleSearchQuery {
             .innerJoin('p.productType', 'pt')
             .leftJoin('p.color', 'co')
             .leftJoin('p.quality', 'qu')
+            .leftJoin('p.condition', 'cd')
             .select('p.id', 'id')
             .addSelect('p.code', 'code')
             .addSelect('p.sku', 'sku')
@@ -385,6 +391,8 @@ export class SaleSearchQuery {
             .addSelect('pt.name', 'typeName')
             .addSelect('co.name', 'colorName')
             .addSelect('qu.name', 'qualityName')
+            .addSelect('cd.code', 'conditionCode')
+            .addSelect('cd.name', 'conditionName')
             .where('p.companyId = :companyId', { companyId })
             .andWhere('p.status = true')
             .andWhere('p.id IN (:...ids)', { ids })
