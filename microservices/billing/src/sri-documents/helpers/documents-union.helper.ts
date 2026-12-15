@@ -1,4 +1,3 @@
-
 import { DOC_KINDS, SRI_CODE_BY_KIND } from '../constants/sri-documents-list.constants';
 import { ListDocumentsQueryDto } from '../dto/list-sri-documents-query.dto';
 import { escapeLike } from './sql-like.helper';
@@ -7,6 +6,9 @@ import { escapeLike } from './sql-like.helper';
  * Une sri_documents y receipts con columnas comunes y filtros ya aplicados.
  * Devuelve '' si ningún lado puede tener resultados.
  * Cada parámetro se usa al menos una vez (Postgres falla con parámetros sin usar).
+ *
+ * Las columnas de revisión de pago (is_checked ... payment_methods) van AL FINAL
+ * y en el mismo orden en ambas ramas.
  */
 export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto) {
     const params: unknown[] = [];
@@ -64,6 +66,11 @@ export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto)
                    AND lk2.source_id ILIKE ${t} ${L})
       )`);
         }
+        if (q.checkStatus === 'PENDING') {
+            w.push(`d.document_type_code = '01' AND d.status_code = 'AUT' AND pc.id IS NULL`);
+        } else if (q.checkStatus === 'CHECKED') {
+            w.push(`pc.id IS NOT NULL`);
+        }
         branches.push(`
       SELECT 'sri'::text AS tbl,
              CASE d.document_type_code WHEN '04' THEN 'NOTA_CREDITO' WHEN '05' THEN 'NOTA_DEBITO' ELSE 'FACTURA' END::text AS kind,
@@ -75,8 +82,17 @@ export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto)
              d.created_by_id, d.created_by_name::text AS created_by_name,
              d.reason::text AS reason, d.modified_document_id AS ref_id,
              d.last_error_message::text AS error_message,
-             d.attempts::int AS attempts, d.authorization_number::text AS authorization_number
+             d.attempts::int AS attempts, d.authorization_number::text AS authorization_number,
+             (pc.id IS NOT NULL) AS is_checked,
+             pc.checked_by_name::text AS checked_by_name,
+             pc.checked_at AS checked_at,
+             pc.notes::text AS check_notes,
+             (d.document_type_code = '01' AND d.status_code = 'AUT' AND pc.id IS NULL) AS can_check,
+             (SELECT string_agg(DISTINCT sp.method_code::text, ',')
+                FROM sri_document_payments sp WHERE sp.document_id = d.id) AS payment_methods
       FROM sri_documents d
+      LEFT JOIN payment_checks pc
+             ON pc.document_type = 'INVOICE' AND pc.document_id = d.id AND pc.company_id = ${co}
       WHERE ${w.join(' AND ')}`);
     }
 
@@ -94,6 +110,11 @@ export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto)
                    AND (rl.description ILIKE ${t} ${L} OR rl.main_code ILIKE ${t} ${L}))
       )`);
         }
+        if (q.checkStatus === 'PENDING') {
+            w.push(`r.kind = 'RECIBO' AND r.status_code = 'EMITIDO' AND pc.id IS NULL`);
+        } else if (q.checkStatus === 'CHECKED') {
+            w.push(`pc.id IS NOT NULL`);
+        }
         branches.push(`
       SELECT 'rcp'::text AS tbl, r.kind::text AS kind,
              r.id, r.branch_id, r.series::text, r.sequence::text,
@@ -104,8 +125,16 @@ export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto)
              r.created_by_id, r.created_by_name::text,
              NULL::text, r.related_receipt_id,
              NULL::text,
-             NULL::int, NULL::text
+             NULL::int, NULL::text,
+             (pc.id IS NOT NULL),
+             pc.checked_by_name::text,
+             pc.checked_at,
+             pc.notes::text,
+             (r.kind = 'RECIBO' AND r.status_code = 'EMITIDO' AND pc.id IS NULL),
+             r.payment_method::text
       FROM receipts r
+      LEFT JOIN payment_checks pc
+             ON pc.document_type = 'RECEIPT' AND pc.document_id = r.id AND pc.company_id = ${co}
       WHERE ${w.join(' AND ')}`);
     }
 

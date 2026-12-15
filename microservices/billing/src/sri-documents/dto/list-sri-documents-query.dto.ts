@@ -55,4 +55,9 @@ export class ListDocumentsQueryDto {
     @Transform(({ value }) => value === true || value === 'true')
     @IsBoolean()
     includeFilters?: boolean;
+
+    /** Revisión de pagos: PENDING = por revisar, CHECKED = ya revisados. */
+    @IsOptional()
+    @IsIn(['PENDING', 'CHECKED'], { message: 'checkStatus debe ser PENDING o CHECKED' })
+    checkStatus?: 'PENDING' | 'CHECKED';
 }

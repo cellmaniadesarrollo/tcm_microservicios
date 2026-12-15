@@ -4,16 +4,16 @@ import { DataSource, In } from 'typeorm';
 import { SriDocument } from '../entities/sri-document.entity';
 import { SriDocumentLine } from '../entities/sri-document-line.entity';
 import { SriDocumentLink } from '../entities/sri-document-link.entity';
-import { Receipt } from '../../receipts/entities/receipt.entity';            // ajusta ruta
-import { ReceiptLine } from '../../receipts/entities/receipt-line.entity';   // ajusta ruta
-import { BranchReplica } from '../../companies/entities/branch-replica.entity'; // ajusta ruta
+import { Receipt } from '../../receipts/entities/receipt.entity';
+import { ReceiptLine } from '../../receipts/entities/receipt-line.entity';
+import { BranchReplica } from '../../companies/entities/branch-replica.entity';
 
 import {
     DOC_KIND_OPTIONS, DOC_SORT_COLUMNS, DOC_SORT_DIRECTIONS, DOC_SORT_OPTIONS, DOC_SOURCES, DOC_STATUSES,
 } from '../constants/sri-documents-list.constants';
 import { buildDocumentsUnion } from '../helpers/documents-union.helper';
 import { formatDocumentNumber } from '../helpers/document-number.helper';
-import { formatReceiptNumber } from '../../receipts/helpers/receipt-number.helper'; // ajusta ruta
+import { formatReceiptNumber } from '../../receipts/helpers/receipt-number.helper';
 import { ListDocumentsQueryDto } from '../dto/list-sri-documents-query.dto';
 
 @Injectable()
@@ -121,7 +121,7 @@ export class SriDocumentsQueryService {
             const agg = aggBy.get(r.id);
             return {
                 id: r.id,
-                kind: r.kind,                       // FACTURA | NOTA_CREDITO | NOTA_DEBITO | RECIBO | RETORNO
+                kind: r.kind,
                 number: isSri
                     ? formatDocumentNumber(r.series, r.sequence)
                     : formatReceiptNumber({ kind: r.kind, series: r.series, sequence: r.sequence }),
@@ -147,6 +147,15 @@ export class SriDocumentsQueryService {
                 sourceId: link?.sourceId ?? null,
                 linesCount: agg?.linesCount ?? 0,
                 itemsCount: Number(agg?.itemsCount ?? 0),
+                // Revisión de pagos
+                isChecked: !!r.is_checked,
+                checkedByName: r.checked_by_name ?? null,
+                checkedAt: r.checked_at ?? null,
+                checkNotes: r.check_notes ?? null,
+                canCheck: !!r.can_check,
+                paymentMethods: r.payment_methods
+                    ? String(r.payment_methods).split(',').filter(Boolean)
+                    : [],
             };
         });
     }

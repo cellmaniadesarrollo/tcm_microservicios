@@ -9,20 +9,29 @@ import { ProductReplica } from '../../products-replica/entities/product-replica.
 
 const TOPIC_PRINT = 'ms.billing.document.print';
 
+export type PrintFormat = 'FULL' | 'MINIMAL' | 'WARRANTY';
+export type OpenBoxCondition = 'OPEN_BOX' | 'ORIGINAL_OPEN_BOX';
+
+const norm = (s?: string | null) => (s ?? '').trim().toUpperCase().replace(/[\s_-]+/g, ' ');
+const QUALITY_TO_CONDITION: Record<string, OpenBoxCondition> = {
+  'OPEN BOX': 'OPEN_BOX',
+  'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
+};
+
 @Injectable()
 export class PrintRequestService {
   constructor(private readonly ds: DataSource, private readonly kafka: KafkaProducerService) {}
 
-  async request(companyId: string, id: string, type: 'INVOICE' | 'RECEIPT') {
+  async request(companyId: string, id: string, type: 'INVOICE' | 'RECEIPT', format: PrintFormat = 'FULL') {
     const printRequestId = randomUUID();
     const event = type === 'INVOICE'
       ? await this.invoiceEvent(companyId, id)
-      : await this.receiptEvent(companyId, id);
+      : await this.receiptEvent(companyId, id, format);
 
     const ok = await this.kafka.emit(
       TOPIC_PRINT,
       'billing.document.print',
-      { ...event, printRequestId },
+      { ...event, printRequestId, format },
       id,
       `doc-print-${printRequestId}`,
     );
@@ -30,11 +39,31 @@ export class PrintRequestService {
     return { queued: true };
   }
 
+  /** Para que el front sepa si muestra "Solo garantía". */
+  async printOptions(companyId: string, id: string) {
+    const r = await this.loadReceipt(companyId, id);
+    const items = await this.openBoxItems(r);
+    return { hasOpenBox: items.length > 0 };
+  }
+
   private async invoiceEvent(companyId: string, id: string) {
     const d = await this.ds.getRepository(SriDocument).findOne({ where: { id, companyId } });
     if (!d) throw new NotFoundException('Factura no encontrada.');
     if (d.documentTypeCode !== '01' || d.statusCode !== 'AUT' || !d.xmlAuthorized)
       throw new BadRequestException('Solo se imprimen facturas autorizadas.');
+
+    // codigoPrincipal -> calidad (el XML puede venir escapado)
+    const codes = [
+      ...d.xmlAuthorized.matchAll(/(?:<|&lt;)codigoPrincipal(?:>|&gt;)(.*?)(?:<|&lt;)\/codigoPrincipal/g),
+    ].map((m) => m[1].trim()).filter(Boolean);
+    const products = codes.length
+      ? await this.ds.getRepository(ProductReplica).find({ where: { companyId, sku: In(codes) } })
+      : [];
+    const qualityByCode: Record<string, string> = {};
+    for (const p of products) if (p.qualityName) qualityByCode[p.sku] = p.qualityName;
+
+    console.log('INVOICE print', { codes, qualityByCode });
+
     return {
       id: d.id,
       documentId: d.id,
@@ -43,10 +72,21 @@ export class PrintRequestService {
       number: `${d.series.slice(0, 3)}-${d.series.slice(3, 6)}-${d.sequence}`,
       authorizedAt: d.authorizedAt,
       xml: d.xmlAuthorized,
+      qualityByCode,
     };
   }
 
-  /** Líneas del recibo cuyo producto tiene calidad OPEN BOX. */
+  private async loadReceipt(companyId: string, id: string) {
+    const r = await this.ds.getRepository(Receipt).findOne({
+      where: { id, companyId },
+      relations: { lines: true },
+      order: { lines: { position: 'ASC' } },
+    });
+    if (!r) throw new NotFoundException('Recibo no encontrado.');
+    return r;
+  }
+
+  /** Líneas cuyo producto tiene calidad OPEN BOX u ORIGINAL OPEN BOX. */
   private async openBoxItems(r: Receipt) {
     const lines = r.lines ?? [];
     const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
@@ -55,32 +95,33 @@ export class PrintRequestService {
     const products = await this.ds
       .getRepository(ProductReplica)
       .find({ where: { id: In(ids), companyId: r.companyId } });
-    const openBoxIds = new Set(
-      products
-        .filter((p) => p.qualityName?.trim().toUpperCase() === 'OPEN BOX')
-        .map((p) => p.id),
-    );
+
+    const condById = new Map<string, OpenBoxCondition>();
+    for (const p of products) {
+      const c = QUALITY_TO_CONDITION[norm(p.qualityName)];
+      if (c) condById.set(p.id, c);
+    }
 
     return lines
-      .filter((l) => l.productId && openBoxIds.has(l.productId))
+      .filter((l) => l.productId && condById.has(l.productId))
       .map((l) => ({
         description: l.description,
         mainCode: l.mainCode,
         total: Number(l.lineTotal),
+        condition: condById.get(l.productId!)!,
       }));
   }
 
-  private async receiptEvent(companyId: string, id: string) {
-    const r = await this.ds.getRepository(Receipt).findOne({
-      where: { id, companyId },
-      relations: { lines: true },
-      order: { lines: { position: 'ASC' } },
-    });
-    if (!r) throw new NotFoundException('Recibo no encontrado.');
+  private async receiptEvent(companyId: string, id: string, format: PrintFormat) {
+    const r = await this.loadReceipt(companyId, id);
     if (r.kind !== 'RECIBO' || r.statusCode !== 'EMITIDO')
       throw new BadRequestException('Solo se imprimen recibos emitidos.');
 
     const openBoxItems = await this.openBoxItems(r);
+    if (format === 'WARRANTY' && !openBoxItems.length)
+      throw new BadRequestException('Este recibo no tiene productos Open Box.');
+
+    console.log('RECEIPT print', { format, openBoxItems });
 
     return {
       id: r.id,
@@ -95,8 +136,8 @@ export class PrintRequestService {
       paymentMethod: r.paymentMethod,
       subtotal: r.subtotal,
       total: r.total,
-      createdByName: r.createdByName, // vendedor para la garantía
-      openBoxItems,                   // garantía OPEN BOX
+      createdByName: r.createdByName,
+      openBoxItems,
       lines: r.lines.map((l) => ({
         position: l.position,
         mainCode: l.mainCode,

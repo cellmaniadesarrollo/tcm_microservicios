@@ -8,6 +8,7 @@ import { CorrectInvoiceGatewayDto } from './dto/correct-invoice-gateway.dto';
 import { CreateCreditNoteGatewayDto } from './dto/create-credit-note-gateway.dto';
 import { from, lastValueFrom } from 'rxjs';
 import { ListDocumentsQueryDto } from './dto/list-sri-documents-query.dto';
+import { PrintDocumentGatewayDto } from './dto/print-document-gateway.dto';
 
 @Controller('sri-invoices')
 @Auth()
@@ -75,8 +76,12 @@ export class SriDocumentsController {
   }
 
   @Post(':id/print')
-  print(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
-    return this.service.printDocument(id, this.ctx(user));
+  print(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PrintDocumentGatewayDto,
+    @User() user: any,
+  ) {
+    return this.service.printDocument(id, this.ctx(user), dto?.format);
   }
 
   @Get(':id/pdf')

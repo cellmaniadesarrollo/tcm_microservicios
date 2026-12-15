@@ -35,6 +35,12 @@ export class ReceiptsController {
 
   @MessagePattern({ cmd: 'print_receipt' })
   print(@Payload() d: any) {
-    return this.printRequests.request(d.user.companyId, d.id, 'RECEIPT');
+    const f = ['FULL', 'MINIMAL', 'WARRANTY'].includes(d.format) ? d.format : 'FULL';
+    return this.printRequests.request(d.user.companyId, d.id, 'RECEIPT', f);
+  }
+
+  @MessagePattern({ cmd: 'receipt_print_options' })
+  printOptions(@Payload() d: any) {
+    return this.printRequests.printOptions(d.user.companyId, d.id);
   }
 }
