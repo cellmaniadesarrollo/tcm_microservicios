@@ -56,6 +56,8 @@ import { BillingPaymentChecksModule } from './billing-payment-checks/billing-pay
     ShopifySyncModule,
     BillingServicesModule,
     DeviceIntakesModule,
+    CatalogScraperModule,
+    BillingPaymentChecksModule
   ],
   controllers: [AppController],
   providers: [AppService],
