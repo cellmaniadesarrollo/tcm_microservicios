@@ -224,7 +224,7 @@ export class SaleSearchQuery {
         const withStock = [...new Set(lotRows.map((r) => r.productId as string))];
         const lotIds = lotRows.map((r) => r.lotId as string);
 
-        const [products, modelRows, imageUrls, unitRows] = await Promise.all([
+        const [products, modelRows, specRows, imageUrls, unitRows] = await Promise.all([
             this.loadProducts(companyId, withStock),
             this.dataSource.query(
                 `SELECT pm.product_id AS "productId", mo.models_id AS "modelId",
@@ -234,6 +234,16 @@ export class SaleSearchQuery {
                    JOIN brands br ON br.brands_id = mo.models_brands_id
                   WHERE pm.product_id = ANY($1)
                   ORDER BY br.brands_name, mo.models_name`,
+                [withStock],
+            ) as Promise<any[]>,
+            // NUEVO: especificaciones (RAM, ROM, NFC...) con nombre, unidad y valor
+            this.dataSource.query(
+                `SELECT ps.product_id AS "productId", sd.id AS "specId", sd.code, sd.name,
+                        sd.unit, ps.value
+                   FROM product_specs ps
+                   JOIN spec_definitions sd ON sd.id = ps.spec_definition_id
+                  WHERE ps.product_id = ANY($1)
+                  ORDER BY sd.name`,
                 [withStock],
             ) as Promise<any[]>,
             this.images.primaryImageUrls(withStock),
@@ -276,6 +286,7 @@ export class SaleSearchQuery {
         };
         const techByModel = group(techRows, (t) => String(t.modelId));
         const modelsByProduct = group(modelRows, (m) => m.productId);
+        const specsByProduct = group(specRows, (s) => s.productId); // NUEVO
         const serialsByUnit = group(serialRows, (s) => s.unitId);
         const unitsByLot = group(unitRows, (u) => u.lotId);
         const lotsByProduct = group(lotRows, (l) => l.productId);
@@ -313,6 +324,20 @@ export class SaleSearchQuery {
                     technicalCodes: (techByModel.get(String(m.modelId)) ?? []).map((t) => t.code as string),
                 }));
 
+                // NUEVO: specs completas; "label" = valor + unidad ("8 GB"), null si no tiene valor (NFC, 5G)
+                const specs = (specsByProduct.get(id) ?? []).map((s) => {
+                    const value = (s.value as string | null) || null;
+                    const unit = (s.unit as string | null) || null;
+                    return {
+                        id: s.specId as string,
+                        code: s.code as string,
+                        name: s.name as string,
+                        unit,
+                        value,
+                        label: value ? (unit ? `${value} ${unit}` : value) : null,
+                    };
+                });
+
                 return {
                     product: {
                         id,
@@ -328,6 +353,9 @@ export class SaleSearchQuery {
                         qualityName: (p.qualityName as string) ?? null,
                         brands: [...new Set(models.map((m) => m.brand))],
                         models,
+                        specs, // NUEVO
+                        // NUEVO: igual que la etiqueta, solo los que tienen valor: "8 GB | 256 GB"
+                        specsText: specs.map((s) => s.label).filter(Boolean).join(' | ') || null,
                         imageUrl: imageUrls.get(id) ?? null,
                     },
                     stock: {
