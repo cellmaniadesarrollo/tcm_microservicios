@@ -56,8 +56,8 @@ export class SriDocumentsService {
     return this.billing.send('retry_document', { documentId, user });
   }
 
-  printDocument(documentId: string, user: UserCtx) {
-    return this.billing.send('print_document', { documentId, user });
+  printDocument(documentId: string, user: UserCtx, format: 'FULL' | 'MINIMAL' = 'FULL') {
+    return this.billing.send('print_document', { documentId, user, format });
   }
 
   getPdf(documentId: string, user: UserCtx) {

@@ -27,6 +27,7 @@ import { ShopifySyncModule } from './shopify-sync/shopify-sync.module';
 import { BillingServicesModule } from './billing-services/billing-services.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
 import { CatalogScraperModule } from './catalog-scraper/catalog-scraper.module';
+import { BillingPaymentChecksModule } from './billing-payment-checks/billing-payment-checks.module';
 
 @Module({
   imports: [
@@ -55,7 +56,6 @@ import { CatalogScraperModule } from './catalog-scraper/catalog-scraper.module';
     ShopifySyncModule,
     BillingServicesModule,
     DeviceIntakesModule,
-    CatalogScraperModule,
   ],
   controllers: [AppController],
   providers: [AppService],
