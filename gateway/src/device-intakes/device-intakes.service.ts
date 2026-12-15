@@ -21,7 +21,20 @@ export class DeviceIntakesGatewayService {
       orderId: dto.orderId,
       companyId: ctx.companyId,
     });
-    if (!device.imei) throw new BadRequestException('El dispositivo no tiene IMEI');
+
+    // Todos los IMEI del equipo (1 o 2), sin vacíos ni repetidos
+    const rawImeis: unknown[] =
+      Array.isArray(device?.imeis) && device.imeis.length ? device.imeis : [device?.imei];
+
+    const imeis: string[] = Array.from(
+      new Set(
+        rawImeis
+          .map((x) => String(x ?? '').trim())
+          .filter((x): x is string => x.length > 0),
+      ),
+    ).slice(0, 2);
+
+    if (!imeis.length) throw new BadRequestException('El dispositivo no tiene IMEI');
 
     // 2) Ingreso en inventory-core
     return this.inventory.send('device-intakes.create', {
@@ -29,7 +42,8 @@ export class DeviceIntakesGatewayService {
       purchase: {
         orderNumber: device.orderNumber,
         deviceId: device.deviceId,
-        imei: device.imei,
+        imei: imeis[0],
+        imeis,
         supplier,
       },
       companyId: ctx.companyId,
@@ -53,7 +67,6 @@ export class DeviceIntakesGatewayService {
     return this.inventory.send('device-intakes.upload-photo', { companyId: ctx.companyId, file });
   }
 
-  // NUEVO
   soldStatus(orderIds: number[], ctx: Ctx) {
     return this.inventory.send('device-intakes.sold-status', { companyId: ctx.companyId, orderIds });
   }

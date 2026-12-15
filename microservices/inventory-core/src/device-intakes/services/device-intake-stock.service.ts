@@ -1,3 +1,4 @@
+// device-intakes/services/device-intake-stock.service.ts
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
@@ -27,7 +28,8 @@ export interface IntakeStockLine {
     productId: string;
     quantity: number;
     unitCost: number;
-    serial?: string; // IMEI, solo equipo completo
+    /** IMEI / seriales de la unidad (equipo completo: 1 o 2 IMEI). */
+    serials?: string[];
 }
 
 export interface IntakeStockResult {
@@ -48,6 +50,10 @@ interface ReceiveParams {
     requestHash: string;
     lines: IntakeStockLine[];
 }
+
+/** Normaliza, quita vacíos y repetidos. */
+const cleanSerials = (list?: string[]) =>
+    [...new Set((list ?? []).map((s) => String(s ?? '').trim().toUpperCase()).filter(Boolean))];
 
 @Injectable()
 export class DeviceIntakeStockService {
@@ -84,7 +90,8 @@ export class DeviceIntakeStockService {
 
         for (const l of p.lines) {
             const serialized = productById.get(l.productId)!.trackingMode === TrackingMode.SERIAL;
-            if (serialized !== !!l.serial) {
+            const hasSerials = cleanSerials(l.serials).length > 0;
+            if (serialized !== hasSerials) {
                 throw bad(serialized
                     ? 'Un producto serializado necesita IMEI o serial'
                     : 'El producto del equipo debe ser serializado');
@@ -126,6 +133,7 @@ export class DeviceIntakeStockService {
             reference: { type: 'RECEIPT', id: receiptId },
             lines: p.lines.map((l) => {
                 const product = productById.get(l.productId)!;
+                const serials = cleanSerials(l.serials);
                 return {
                     lineRef: l.lineRef,
                     productId: l.productId,
@@ -138,7 +146,8 @@ export class DeviceIntakeStockService {
                     priceIncludesTax: product.priceIncludesTax,
                     billableInSales: false,
                     billableInRepairOrders: false,
-                    serialUnits: l.serial ? [[l.serial.trim().toUpperCase()]] : undefined,
+                    // una unidad con TODOS sus IMEI: [[imei1, imei2]]
+                    serialUnits: serials.length ? [serials] : undefined,
                 };
             }),
         });
@@ -184,7 +193,7 @@ export class DeviceIntakeStockService {
         const results: IntakeStockResult[] = [];
         for (const l of p.lines) {
             const lotId = lotByRef.get(l.lineRef)!;
-            const unit = l.serial
+            const unit = cleanSerials(l.serials).length
                 ? await em.findOne(StockUnit, { where: { lotId }, select: { id: true } })
                 : null;
             results.push({ lineRef: l.lineRef, productId: l.productId, lotId, unitId: unit?.id });
