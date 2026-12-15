@@ -27,11 +27,23 @@ export class DeviceIntakesService {
         if (!order) throw new RpcException(new NotFoundException(`Orden #${orderId} no encontrada`));
         if (!order.device) throw new RpcException(new BadRequestException('La orden no tiene dispositivo'));
 
+        // Todos los IMEI del equipo, en orden estable, sin vacíos ni repetidos
+        const imeis = [
+            ...new Set(
+                (order.device.imeis ?? [])
+                    .slice()
+                    .sort((a, b) => a.imei_id - b.imei_id)
+                    .map((i) => String(i.imei_number ?? '').trim())
+                    .filter(Boolean),
+            ),
+        ];
+
         return {
             orderNumber: order.order_number,
             deviceId: order.device.device_id,
             modelId: order.device.model?.models_id ?? null,
-            imei: order.device.imeis?.[0]?.imei_number ?? null,
+            imei: imeis[0] ?? null, // compatibilidad
+            imeis,                  // todos (1 o 2)
         };
     }
 

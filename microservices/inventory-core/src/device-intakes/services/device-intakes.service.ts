@@ -52,6 +52,16 @@ export class DeviceIntakesService {
         const { clientRequestId, ...content } = dto;
         const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex');
 
+        // CAMBIO: todos los IMEI del equipo (1 o 2), normalizados y sin repetidos
+        const imeis = [
+            ...new Set(
+                (purchase.imeis?.length ? purchase.imeis : [purchase.imei])
+                    .map((s) => String(s ?? '').trim().toUpperCase())
+                    .filter(Boolean),
+            ),
+        ].slice(0, 2);
+        if (!imeis.length) throw bad('El equipo no tiene IMEI');
+
         // Reintento idempotente
         const prev = await this.dataSource.manager.findOne(DeviceIntake, {
             where: { companyId, clientRequestId },
@@ -95,7 +105,7 @@ export class DeviceIntakesService {
             if (c.photoKey && !c.photoKey.startsWith(photoPrefix)) throw bad('Foto inválida');
         }
 
-        // NUEVO: el tope de 100 solo aplica a los componentes que miden en porcentaje.
+        // El tope de 100 solo aplica a los componentes que miden en porcentaje.
         // Los que miden en GB (memoria: 64, 128, 256...) no tienen ese tope.
         for (const { c, cat } of parts) {
             if (c.percentage != null && cat.measureUnit !== 'GB' && c.percentage > 100) {
@@ -189,7 +199,8 @@ export class DeviceIntakesService {
                     orderId: dto.orderId,
                     devicePurchaseId: null, // se paga después en inventario
                     deviceId: purchase.deviceId,
-                    imei: purchase.imei,
+                    imei: imeis[0],   // CAMBIO: primer IMEI (compatibilidad)
+                    imeis,            // CAMBIO: todos los IMEI
                     imeiStatus: dto.imeiStatus,
                     mode: dto.mode,
                     purchaseAmount: null,
@@ -210,7 +221,7 @@ export class DeviceIntakesService {
                         quantity: 1,
                         unitCost: dto.totalValue!,
                         percentage: undefined as number | undefined,
-                        serial: purchase.imei as string | undefined,
+                        serials: imeis as string[] | undefined, // CAMBIO: era serial: purchase.imei
                         photoKey: undefined as string | undefined,
                     }]
                     : stockable.map((p) => ({
@@ -221,7 +232,7 @@ export class DeviceIntakesService {
                         quantity: 1,
                         unitCost: p.c.value,
                         percentage: p.c.percentage as number | undefined,
-                        serial: undefined as string | undefined,
+                        serials: undefined as string[] | undefined, // CAMBIO
                         photoKey: p.c.photoKey as string | undefined,
                     }));
 
@@ -240,7 +251,7 @@ export class DeviceIntakesService {
                             productId: e.productId,
                             quantity: e.quantity,
                             unitCost: e.unitCost,
-                            serial: e.serial,
+                            serials: e.serials, // CAMBIO: antes serial: e.serial (el stock service lee "serials")
                         })),
                     })
                     : null;
@@ -263,7 +274,7 @@ export class DeviceIntakesService {
                     };
                 });
 
-                // NUEVO: lotes creados, para que el frontend asigne cada pieza a una orden
+                // Lotes creados, para que el frontend asigne cada pieza a una orden
                 createdItems = entries.map((e) => {
                     const r = byRef.get(e.lineRef)!;
                     return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
@@ -365,7 +376,7 @@ export class DeviceIntakesService {
             .addSelect('n.name', 'label')
             .addSelect('c.hasValue', 'hasValue')
             .addSelect('c.hasPercentage', 'hasPercentage')
-            .addSelect('c.measureUnit', 'measureUnit') // NUEVO
+            .addSelect('c.measureUnit', 'measureUnit')
             .addSelect('c.registersStock', 'registersStock')
             .addSelect('c.requiresPhoto', 'requiresPhoto')
             .where('c.companyId = :companyId AND c.isActive = true', { companyId })
