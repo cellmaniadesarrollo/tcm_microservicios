@@ -35,3 +35,4 @@ export const STOCK_STATUS_LABELS: Record<StockStatus, string> = {
     LOW: 'Stock bajo',
     OK: 'Con stock',
 };
+export const DEFAULT_CONDITION_CODE = 'NEW';

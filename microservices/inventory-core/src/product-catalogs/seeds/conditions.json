@@ -1,6 +1,6 @@
 [
-  { "code": "NEW", "name": "Nuevo", "isSystem": true },
-  { "code": "REMANUFACTURED", "name": "Remanufacturado", "isSystem": true },
-  { "code": "USED", "name": "Usado", "isSystem": true },
-  { "code": "RECOVERED", "name": "Recuperado", "isSystem": true }
+  { "code": "NEW", "name": "Nuevo", "isSystem": false },
+  { "code": "REMANUFACTURED", "name": "Remanufacturado", "isSystem": false },
+  { "code": "USED", "name": "Usado", "isSystem": false },
+  { "code": "RECOVERED", "name": "Recuperado", "isSystem": false }
 ]

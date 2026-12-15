@@ -17,13 +17,15 @@ import { parseAndProcessMultipart } from '../common/helpers/multipart-request.he
 import { ListProductsQueryDto } from './dto/list-products-query.dto';
 import { UpdateProductGatewayDto } from './dto/update-product-gateway.dto';
 import { SearchSaleProductsQueryDto } from './dto/search-sale-products-query.dto';
-import { CreateColorDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto, CreateSpecDefinitionDto } from './dto/create-catalog.dto';
+import { CreateColorDto, CreateConditionDto, CreateProductNameDto, CreateProductTypeDto, CreateProductUsageDto, CreateQualityDto, CreateSpecDefinitionDto } from './dto/create-catalog.dto';
 import { Groups } from '../common/auth/decorators/groups.decorator';
+
+
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB por imagen ya convertida a WebP
 export enum CatalogKey {
   TYPES = 'types', COLORS = 'colors', QUALITIES = 'qualities',
-  NAMES = 'names', USAGES = 'usages', SPECS = 'specs',
+  NAMES = 'names', USAGES = 'usages', SPECS = 'specs', CONDITIONS = 'conditions',
 }
 const vp = () => new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true });
 
@@ -244,5 +246,12 @@ export class InventoryCoreController {
   @Groups('CATALOG_MANAGER')
   createSpec(@Body(vp()) dto: CreateSpecDefinitionDto, @User() user: any) {
     return this.inventoryCoreService.createCatalogItem(CatalogKey.SPECS, dto, this.ctx(user));
+  }
+
+
+
+  @Post('catalogs/conditions')
+  createCondition(@Body(vp()) dto: CreateConditionDto, @User() user: any) {
+    return this.inventoryCoreService.createCatalogItem(CatalogKey.CONDITIONS, dto, this.ctx(user));
   }
 }

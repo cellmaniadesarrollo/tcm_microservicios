@@ -45,3 +45,7 @@ export class CreateSpecDefinitionDto {
     @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
     @IsOptional() @Transform(trim) @IsString() @MaxLength(20) unit?: string;
 }
+
+export class CreateConditionDto {
+    @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) name!: string;
+}

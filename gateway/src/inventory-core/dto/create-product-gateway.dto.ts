@@ -128,4 +128,8 @@ export class CreateProductGatewayDto {
     @ValidateNested({ each: true })
     @Type(() => ProductSpecInputDto)
     specs?: ProductSpecInputDto[];
+
+    @IsOptional()
+    @IsUUID('4', { message: 'La condición no es válida' })
+    conditionId?: string;
 }

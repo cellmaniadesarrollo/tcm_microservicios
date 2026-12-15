@@ -45,6 +45,8 @@ export interface ProductSnapshot {
     images: ProductImageSnapshot[];
     createdAt: string; // ISO, precisión de ms
     updatedAt: string; // ISO, precisión de ms
+    conditionId: string | null;
+    conditionName: string | null;
 }
 
 /** Devuelve los snapshots en el mismo orden de `ids`. Los ids inexistentes se omiten. */
@@ -124,6 +126,8 @@ export async function buildProductSnapshots(
                 billableInRepairOrders: p.billableInRepairOrders,
                 warrantyDays: p.warrantyDays,
             },
+            conditionId: p.conditionId ?? null,
+            conditionName: p.condition?.name ?? null,
             images: imagesByProduct.get(p.id) ?? [],
             createdAt: p.createdAt.toISOString(),
             updatedAt: p.updatedAt.toISOString(),

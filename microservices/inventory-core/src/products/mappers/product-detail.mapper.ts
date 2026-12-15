@@ -7,6 +7,7 @@ import { mapBranchStock } from './branch-stock.mapper';
 import {
     mapBrands,
     mapColor,
+    mapCondition,
     mapProductDefaults,
     mapQuality,
     mapStock,
@@ -123,6 +124,7 @@ export function mapProductDetail(data: ProductDetailData) {
         type: mapType(p),
         color: mapColor(p),
         quality: mapQuality(p),
+        condition: mapCondition(p),
         brands: mapBrands(p.compatibleModels),
         models: p.compatibleModels.map((l) => ({
             id: l.model.models_id,
