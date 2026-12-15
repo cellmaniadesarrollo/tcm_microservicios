@@ -70,7 +70,7 @@ export class LabelsService {
         const originIds = lots.filter((l) => l.originType === LotOriginType.RECEIPT && l.originId).map((l) => l.originId!);
         const userIds = [...new Set(lots.map((l) => l.createdById))];
 
-        const [models, suppliers, users] = await Promise.all([
+        const [models, specs, suppliers, users] = await Promise.all([
             // Todos los modelos compatibles, ordenados alfabéticamente y separados por coma
             em.query(
                 `SELECT pm.product_id AS "productId",
@@ -79,6 +79,23 @@ export class LabelsService {
             WHERE pm.product_id = ANY($1::uuid[]) GROUP BY pm.product_id`,
                 [productIds],
             ) as Promise<Array<{ productId: string; name: string }>>,
+
+            // Especificaciones del producto: "RAM 8GB, ROM 128GB, NFC"
+            // Especificaciones solo con valor: "8 GB | 256 GB"
+            em.query(
+                `SELECT ps.product_id AS "productId",
+            STRING_AGG(
+                ps.value || CASE WHEN COALESCE(sd.unit, '') = '' THEN '' ELSE ' ' || sd.unit END,
+                ' | ' ORDER BY sd.name
+            ) AS text
+       FROM product_specs ps
+       JOIN spec_definitions sd ON sd.id = ps.spec_definition_id
+      WHERE ps.product_id = ANY($1::uuid[])
+        AND COALESCE(ps.value, '') <> ''
+      GROUP BY ps.product_id`,
+                [productIds],
+            ) as Promise<Array<{ productId: string; text: string }>>,
+
             originIds.length
                 ? (em.query(
                     `SELECT rl.id AS "lineId", s.business_name AS name
@@ -93,6 +110,7 @@ export class LabelsService {
         ]);
 
         const modelByProduct = new Map(models.map((m) => [m.productId, m.name] as [string, string]));
+        const specsByProduct = new Map(specs.map((s) => [s.productId, s.text] as [string, string]));
         const supplierByLine = new Map(suppliers.map((s) => [s.lineId, s.name] as [string, string]));
         const userById = new Map(users.map((u) => [u.id, u.username] as [string, string]));
 
@@ -109,8 +127,12 @@ export class LabelsService {
                 const installationPrice = p.installationPrice != null ? Number(p.installationPrice) : 0;
                 const totalPrice = Math.round((salePrice + installationPrice) * 100) / 100;
 
+                const modelsText = modelByProduct.get(lot.productId);
+                const specsText = specsByProduct.get(lot.productId);
+                const topText1 = [modelsText, specsText].filter(Boolean).join(' · ') || '-';
+
                 const label: LabelBase = {
-                    topText1: modelByProduct.get(lot.productId) ?? '-',      // (asumido) '-' si no tiene modelos
+                    topText1,
                     topText2: [p.productName?.name, p.quality?.name].filter(Boolean).join(' '),
                     bottomText1: `${sku} - ${lot.code}`,
                     qrText: `S:${sku},BT:${lot.code},F:${date},P:${initial},B:true,U:${userById.get(lot.createdById) ?? ''},FA:${billable}`,
