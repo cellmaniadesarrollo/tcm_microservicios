@@ -6,12 +6,15 @@ import { ProductKind } from '../common/enums/product-kind.enum';
 import { ProductType } from './entities/product-type.entity';
 import { Color } from './entities/color.entity';
 import { Quality } from './entities/quality.entity';
+import { Condition } from './entities/condition.entity';
+import { DEFAULT_CONDITION_CODE } from '../products/constants/product.constants';
 
 import productTypesSeed from './seeds/product-types.json';
 import colorsSeed from './seeds/colors.json';
 import productUsagesSeed from './seeds/product-usages.json';
 import qualitiesSeed from './seeds/qualities.json';
 import productNamesSeed from './seeds/product-names.json';
+import conditionsSeed from './seeds/conditions.json';
 import { Brand } from '../devices-replica/entities/brand.entity';
 import { Model } from '../devices-replica/entities/model.entity';
 import { cleanDisplayName, normalizeNameKey } from '../common/helpers/normalize-name';
@@ -23,7 +26,7 @@ import { ProductUsageLink } from '../products/entities/product-usage-link.entity
 import { SpecDefinition } from './entities/spec-definition.entity';
 import { ProductSpec } from '../products/entities/product-spec.entity';
 
-type CatalogKey = 'types' | 'colors' | 'qualities' | 'names' | 'usages' | 'specs';
+type CatalogKey = 'types' | 'colors' | 'qualities' | 'names' | 'usages' | 'specs' | 'conditions';
 
 interface CatalogConfig {
     entity: EntityTarget<any>;
@@ -39,6 +42,7 @@ const CATALOGS: Record<CatalogKey, CatalogConfig> = {
     names: { entity: ProductName, label: 'nombre', productFk: 'productNameId' },
     usages: { entity: ProductUsage, label: 'uso', link: { entity: ProductUsageLink, fk: 'usageId' } },
     specs: { entity: SpecDefinition, label: 'especificación', link: { entity: ProductSpec, fk: 'specDefinitionId' } },
+    conditions: { entity: Condition, label: 'condición', productFk: 'conditionId' },
 };
 /** Clave del advisory lock: evita que varias instancias siembren a la vez. */
 const SEED_LOCK_KEY = 730_100_1;
@@ -71,6 +75,7 @@ export interface PartRequestFormOptions {
     kinds: SelectOption[];
     usages: UsageOption[];
     specs: SpecOption[];
+    conditions: SelectOption[];
 }
 const toUpperTrim = (v?: string) => v?.trim().toUpperCase();
 @Injectable()
@@ -134,6 +139,7 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                 return { name, normalizedKey: normalizeNameKey(name) };
             }),
         );
+
         const usages = await this.insertMissing(
             em, ProductUsage, companyIds,
             productUsagesSeed.map((u) => ({
@@ -143,9 +149,27 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                 isSystem: u.isSystem,
             })),
         );
+
+        const conditions = await this.insertMissing(
+            em, Condition, companyIds,
+            conditionsSeed.map((c) => ({ code: c.code, name: c.name, isSystem: c.isSystem })),
+        );
+
+        // Productos existentes sin condición -> "Nuevo" de su empresa (idempotente)
+        const [, backfilled] = await em.query(
+            `UPDATE products p
+                SET condition_id = c.id
+               FROM conditions c
+              WHERE c.company_id = p.company_id
+                AND c.code = $1
+                AND p.condition_id IS NULL`,
+            [DEFAULT_CONDITION_CODE],
+        );
+
         this.logger.log(
             `Seed de catálogos (${companyIds.length} empresa/s): ` +
-            `+${types} tipos, +${colors} colores, +${qualities} calidades, +${names} nombres`,
+            `+${types} tipos, +${colors} colores, +${qualities} calidades, +${names} nombres, ` +
+            `+${conditions} condiciones, ${backfilled} productos con condición "Nuevo"`,
         );
     }
 
@@ -186,7 +210,7 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
         const selectSys = { id: true, name: true, isSystem: true } as const;
         const order = { name: 'ASC' } as const;
 
-        const [types, colors, qualities, brands, names, usages, specs] = await Promise.all([
+        const [types, colors, qualities, brands, names, usages, specs, conditions] = await Promise.all([
             this.dataSource.getRepository(ProductType).find({ where, select, order }),
             this.dataSource.getRepository(Color).find({ where, select, order }),
             this.dataSource.getRepository(Quality).find({ where, select: selectSys, order }),
@@ -208,16 +232,19 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                 select: { id: true, code: true, name: true, unit: true, isSystem: true },
                 order,
             }),
+            this.dataSource.getRepository(Condition).find({
+                where,
+                select: { id: true, code: true, name: true, isSystem: true },
+                order,
+            }),
         ]);
 
         return {
             types, colors, qualities, brands, names,
             kinds: Object.values(ProductKind).map((k) => ({ id: k, name: k })),
-            usages,
-            specs,
+            usages, specs, conditions,
         };
     }
-
     async findModelsByBrand(brandId: number, search?: string): Promise<{ id: number; name: string }[]> {
         const qb = this.dataSource
             .getRepository(Model)
@@ -290,6 +317,13 @@ export class ProductCatalogsService implements OnApplicationBootstrap {
                 data = {
                     code: await this.uniqueCode(repo, companyId, dto.name, 30),
                     name: dto.name.trim(), unit: dto.unit?.trim() || null, isSystem: false,
+                };
+                break;
+            case 'conditions':
+                data = {
+                    code: await this.uniqueCode(repo, companyId, dto.name, 30),
+                    name: dto.name.trim(),
+                    isSystem: false,
                 };
                 break;
         }

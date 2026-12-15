@@ -49,4 +49,8 @@ export class ListProductsQueryDto {
     @IsString()
     @MaxLength(100)
     specValue?: string;
+
+    @IsOptional()
+    @IsUUID('4', { message: 'La condición no es válida' })
+    conditionId?: string;
 }
