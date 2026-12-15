@@ -41,6 +41,9 @@ export interface IntakePurchaseData {
     deviceId: number;
     orderNumber: number;
 
+    /** Primer IMEI (compatibilidad). */
     imei: string;
+    /** Todos los IMEI del equipo (1 o 2). */
+    imeis: string[];
     supplier: IntakeSupplierData;
 }
