@@ -23,6 +23,11 @@ export class IntakeSupplierGatewayDto {
   @IsOptional() @IsString() email?: string;
 }
 
+export class DeviceSpecGatewayDto {
+  @IsUUID() specDefinitionId!: string;
+  @IsOptional() @IsString() @MaxLength(100) value?: string | null;
+}
+
 export class CreateDeviceIntakeGatewayDto {
   @IsUUID() clientRequestId!: string;
   @IsInt() orderId!: number;
@@ -33,6 +38,9 @@ export class CreateDeviceIntakeGatewayDto {
   @IsOptional() @IsUUID() deviceProductTypeId?: string;
   @IsOptional() @IsUUID() deviceColorId?: string;
   @IsOptional() @IsUUID() deviceQualityId?: string;
+  @IsOptional() @IsUUID() deviceConditionId?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => DeviceSpecGatewayDto)
+  deviceSpecs?: DeviceSpecGatewayDto[];
   @IsInt() deviceModelId!: number; // id del modelo en inventory-core
   @IsArray() @ArrayNotEmpty() @IsUUID(undefined, { each: true }) usageIds!: string[];
   @IsDefined() @ValidateNested() @Type(() => IntakeSupplierGatewayDto)
