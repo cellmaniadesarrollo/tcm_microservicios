@@ -45,6 +45,10 @@ import { Condition } from '../../product-catalogs/entities/condition.entity';
 // Un equipo completo siempre es serializado
 @Check('chk_products_device_serial', `"kind" <> 'DEVICE' OR "tracking_mode" = 'SERIAL'`)
 @Check('chk_products_installation_price', `"installation_price" IS NULL OR "installation_price" >= 0`)
+@Index('uq_products_company_identity', ['companyId', 'identityKey'], {
+    unique: true,
+    where: '"identity_key" IS NOT NULL AND "status" = true',
+})
 export class Product {
     @PrimaryGeneratedColumn('uuid')
     id!: string;
@@ -156,6 +160,10 @@ export class Product {
 
     @OneToMany(() => ProductImage, (img) => img.product)
     images!: ProductImage[];
+
+    /** Huella de identidad (hash). La calcula el servicio; nunca viene del cliente. */
+    @Column({ name: 'identity_key', type: 'varchar', length: 64, nullable: true })
+    identityKey?: string | null;
 
     @CreateDateColumn({ name: 'created_at' })
     createdAt!: Date;
