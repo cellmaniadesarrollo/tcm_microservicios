@@ -3,6 +3,7 @@ import { ParsedFile, serializeFilesForMicroservice } from '../../../common/helpe
 import { processFileForUpload } from '../../../common/helpers/process-file.helper';
 import { processPdfForUpload } from '../../../common/helpers/process-pdf.helper';
 
+const MAX_DOCUMENTS = 4;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024; // ya procesado
 const MAX_PHOTO_SIZE = 5 * 1024 * 1024;     // ya convertida a WebP
 const MAX_PROOF_SIZE = 5 * 1024 * 1024;     // comprobantes (PDF o imagen)
@@ -15,12 +16,12 @@ const PROOF_FIELD = /^proof_(\d{1,2})$/;
 type Serialized = ReturnType<typeof serializeFilesForMicroservice>[number];
 
 export interface ReceiptFilesPayload {
-    document?: Serialized;
+    documents: Serialized[];
     photos: Array<Serialized & { lineIndex: number }>;
     proofs: Array<Serialized & { paymentIndex: number }>;
 }
 
-/** Separa el documento de las fotos por línea y los comprobantes por pago, los valida y los optimiza. */
+/** Separa los documentos de las fotos por línea y los comprobantes por pago, los valida y los optimiza. */
 export async function prepareReceiptFiles(
     files: ParsedFile[],
     lineCount: number,
@@ -32,7 +33,9 @@ export async function prepareReceiptFiles(
         (f) => f.fieldname !== 'document' && !PROOF_FIELD.test(f.fieldname ?? ''),
     );
 
-    if (docs.length > 1) throw new BadRequestException('Solo se admite un documento por ingreso');
+    if (docs.length > MAX_DOCUMENTS) {
+        throw new BadRequestException(`Máximo ${MAX_DOCUMENTS} documentos por ingreso`);
+    }
 
     // Cada foto debe venir como photos_<índice> y apuntar a una línea existente
     const perLine = new Map<number, ParsedFile[]>();
@@ -116,7 +119,7 @@ export async function prepareReceiptFiles(
     }
 
     return {
-        document: serializeFilesForMicroservice(processedDocs)[0],
+        documents: serializeFilesForMicroservice(processedDocs),
         photos,
         proofs,
     };

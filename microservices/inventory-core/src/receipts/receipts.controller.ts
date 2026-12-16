@@ -29,6 +29,7 @@ export class ReceiptsController {
       );
     }
   }
+
   @MessagePattern({ cmd: 'create_receipt' })
   async createReceipt(@Payload() data: any) {
     if (!data?.dto || !data?.user?.companyId || !data?.user?.userId) {
@@ -38,7 +39,7 @@ export class ReceiptsController {
     }
 
     try {
-      return await this.receiptsService.create(data.dto, data.user.companyId, data.user.userId, data.files ?? {},);
+      return await this.receiptsService.create(data.dto, data.user.companyId, data.user.userId, data.files ?? {});
     } catch (error: any) {
       if (error instanceof RpcException) throw error;
       if (error instanceof HttpException) throw new RpcException(error);
@@ -47,6 +48,7 @@ export class ReceiptsController {
       throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
     }
   }
+
   @MessagePattern({ cmd: 'list_receipts' })
   async listReceipts(@Payload() data: any) {
     if (!data?.user?.companyId) {
@@ -61,6 +63,7 @@ export class ReceiptsController {
       throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
     }
   }
+
   @MessagePattern({ cmd: 'add_receipt_payment' })
   async addPayment(@Payload() data: any) {
     if (!data?.receiptId || !data?.dto || !data?.user?.companyId || !data?.user?.userId) {
@@ -88,7 +91,6 @@ export class ReceiptsController {
       this.receiptsService.listPayments(data.receiptId, data.user.companyId));
   }
 
-
   private async run<T>(name: string, fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
@@ -99,6 +101,7 @@ export class ReceiptsController {
       throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
     }
   }
+
   @MessagePattern({ cmd: 'get_receipt_detail' })
   async getDetail(@Payload() data: any) {
     if (!data?.receiptId || !data?.user?.companyId) {
@@ -106,5 +109,67 @@ export class ReceiptsController {
     }
     return this.run('get_receipt_detail', () =>
       this.receiptsService.getDetail(data.receiptId, data.user.companyId));
+  }
+
+  private guard(data: any, ...keys: string[]) {
+    if (!data?.user?.companyId || !data?.user?.userId || keys.some((k) => !data?.[k])) {
+      throw new RpcException(new BadRequestException('Payload incompleto'));
+    }
+  }
+
+  @MessagePattern({ cmd: 'update_receipt_header' })
+  async updateHeader(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'dto');
+    return this.run('update_receipt_header', () =>
+      this.receiptsService.updateHeader(d.receiptId, d.dto, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'add_receipt_documents' })
+  async addDocuments(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'files');
+    return this.run('add_receipt_documents', () =>
+      this.receiptsService.addDocuments(d.receiptId, d.files, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'remove_receipt_document' })
+  async removeDocument(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'attachmentId');
+    return this.run('remove_receipt_document', () =>
+      this.receiptsService.removeDocument(d.receiptId, d.attachmentId, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'add_receipt_line' })
+  async addLine(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'dto');
+    return this.run('add_receipt_line', () =>
+      this.receiptsService.addLine(d.receiptId, d.dto, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'update_receipt_line' })
+  async updateLine(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'lineId', 'dto');
+    return this.run('update_receipt_line', () =>
+      this.receiptsService.updateLine(d.receiptId, d.lineId, d.dto, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'remove_receipt_line' })
+  async removeLine(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'lineId');
+    return this.run('remove_receipt_line', () =>
+      this.receiptsService.removeLine(d.receiptId, d.lineId, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'add_receipt_line_photos' })
+  async addLinePhotos(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'lineId', 'photos');
+    return this.run('add_receipt_line_photos', () =>
+      this.receiptsService.addLinePhotos(d.receiptId, d.lineId, d.photos, d.user.companyId, d.user.userId));
+  }
+
+  @MessagePattern({ cmd: 'remove_receipt_line_photo' })
+  async removeLinePhoto(@Payload() d: any) {
+    this.guard(d, 'receiptId', 'lineId', 'attachmentId');
+    return this.run('remove_receipt_line_photo', () =>
+      this.receiptsService.removeLinePhoto(d.receiptId, d.lineId, d.attachmentId, d.user.companyId, d.user.userId));
   }
 }
