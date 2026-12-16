@@ -19,6 +19,11 @@ export class IntakeComponentDto {
     @IsOptional() @IsString() @MaxLength(300) photoKey?: string;
 }
 
+export class IntakeSpecDto {
+    @IsUUID() specDefinitionId!: string;
+    @IsOptional() @IsString() @MaxLength(100) value?: string | null;
+}
+
 export class CreateDeviceIntakeDto {
     @IsUUID() clientRequestId!: string;
     @IsInt() orderId!: number;
@@ -29,6 +34,9 @@ export class CreateDeviceIntakeDto {
     @IsOptional() @IsUUID() deviceProductTypeId?: string;
     @IsOptional() @IsUUID() deviceColorId?: string;
     @IsOptional() @IsUUID() deviceQualityId?: string;
+    @IsOptional() @IsUUID() deviceConditionId?: string;
+    @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => IntakeSpecDto)
+    deviceSpecs?: IntakeSpecDto[];
     @IsInt() deviceModelId!: number;
     @IsArray() @ArrayNotEmpty() @IsUUID(undefined, { each: true }) usageIds!: string[];
     @IsArray() @ValidateNested({ each: true }) @Type(() => IntakeComponentDto)
