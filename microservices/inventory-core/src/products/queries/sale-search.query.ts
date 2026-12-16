@@ -81,11 +81,11 @@ export class SaleSearchQuery {
         if (!productId) throw notFound('El producto no existe');
 
         if (lotCode !== undefined) {
-            const lot: Array<{ product_id: string }> = await this.dataSource.query(
-                `SELECT product_id FROM lots WHERE company_id = $1 AND code = $2`,
-                [companyId, lotCode],
+            const lot: unknown[] = await this.dataSource.query(
+                `SELECT 1 FROM lots WHERE company_id = $1 AND code = $2 AND product_id = $3`,
+                [companyId, lotCode, productId],   // ahora filtra también por producto
             );
-            if (!lot[0] || lot[0].product_id !== productId) throw bad('El lote no corresponde al producto');
+            if (!lot.length) throw bad('El lote no corresponde al producto');
         }
 
         const items = await this.buildItems(companyId, branchId, [productId], { lotCode });

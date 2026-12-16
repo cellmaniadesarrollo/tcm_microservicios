@@ -25,64 +25,64 @@ export class SpareAssignment {
     // del bulk siempre reproduce el mismo id. Elimina el riesgo de que este
     // valor "cambie de significado" entre syncs, a diferencia del serial de Postgres.
     @PrimaryColumn({ type: 'varchar' })
-    id: string;
+    id!: string;
 
     @Column({ type: 'varchar', unique: true })
-    movement_id: string;
+    movement_id!: string;
 
     @Column()
-    order_id: number;
+    order_id!: number;
 
     @Column({ type: 'int' })
-    quantity: number;
+    quantity!: number;
 
     @Column({ type: 'varchar' })
-    sku: string;
+    sku!: string;
 
     @Column({ type: 'varchar' })
-    product_name: string;
+    product_name!: string;
 
     @Column({ type: 'decimal', precision: 10, scale: 2 })
-    unit_price: number;
+    unit_price!: number;
 
     @Column({ type: 'int' })
-    batch_number: number;
+    batch_number!: number;
 
     @Column({ type: 'boolean', default: false })
-    is_billable_in_repair_orders: boolean;
+    is_billable_in_repair_orders!: boolean;
 
     @Column({
         type: 'varchar',
         enum: SpareAssignmentStatus,
         default: SpareAssignmentStatus.ACTIVE,
     })
-    status: SpareAssignmentStatus;
+    status!: SpareAssignmentStatus;
 
     @Column({ type: 'uuid', nullable: true })
-    cancellation_request_id: string | null;
+    cancellation_request_id!: string | null;
 
     @Column({ type: 'timestamp', nullable: true })
-    returned_at: Date | null;
+    returned_at!: Date | null;
 
     @Column({ type: 'timestamp' })
-    created_at: Date;
+    created_at!: Date;
 
     @Column({ type: 'timestamp' })
-    updated_at: Date;
+    updated_at!: Date;
 
     // Sistema que originó la asignación. Los eventos legacy no traen origin = 'legacy'.
     // Con 'inventory-core', la cancelación y los retornos siguen el flujo del sistema nuevo.
     @Column({ type: 'varchar', length: 30, default: SPARE_ORIGIN.LEGACY })
-    origin: string;
+    origin!: string;
 
     @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
-    installation_price: number | null;
+    installation_price!: number | null;
 
     /** Extra "INSTALACION" generado para esta asignación. */
     @Column({ type: 'int', nullable: true })
-    extra_service_id: number | null;
+    extra_service_id!: number | null;
 
     /** Quien hizo la salida (para created_by_id del extra). */
     @Column({ type: 'uuid', nullable: true })
-    created_by_id: string | null;
+    created_by_id!: string | null;
 }
