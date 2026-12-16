@@ -1,5 +1,5 @@
 // receipts.controller.ts
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { User } from '../../common/auth/decorators/user.decorator';
 import { Auth } from '../../common/auth/decorators/auth.decorator';
 import { ReceiptsService } from './receipts.service';
@@ -16,6 +16,7 @@ import { CreateReceiptPaymentGatewayDto } from './dto/create-receipt-payment-gat
 import { preparePaymentProof } from './helpers/receipt-payment-proof.helper';
 import { VoidReceiptPaymentGatewayDto } from './dto/void-receipt-payment-gateway.dto';
 import { parseJsonField } from '../../common/helpers/parse-json-field.helper';
+import { AddReceiptLineGatewayDto, UpdateReceiptHeaderGatewayDto, UpdateReceiptLineGatewayDto } from './dto/update-receipt-gateway.dto';
 
 
 @Controller('receipts')
@@ -76,5 +77,66 @@ export class ReceiptsController {
     @Get(':id')
     async getDetail(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
         return this.receiptsService.getDetail(id, this.ctx(user));
+    }
+
+
+
+    @Patch(':id/header')
+    async updateHeader(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateReceiptHeaderGatewayDto, @User() user: any) {
+        return this.receiptsService.updateHeader(id, dto, this.ctx(user));
+    }
+
+    @Post(':id/lines')
+    async addLine(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AddReceiptLineGatewayDto, @User() user: any) {
+        return this.receiptsService.addLine(id, dto, this.ctx(user));
+    }
+
+    @Patch(':id/lines/:lineId')
+    async updateLine(
+        @Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string,
+        @Body() dto: UpdateReceiptLineGatewayDto, @User() user: any,
+    ) {
+        return this.receiptsService.updateLine(id, lineId, dto, this.ctx(user));
+    }
+
+    @Delete(':id/lines/:lineId')
+    async removeLine(@Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string, @User() user: any) {
+        return this.receiptsService.removeLine(id, lineId, this.ctx(user));
+    }
+
+    @Post(':id/lines/:lineId/photos')
+    async addLinePhotos(
+        @Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string,
+        @Req() request: FastifyRequest, @User() user: any,
+    ) {
+        const { files } = await parseMultipartRequest(request);
+        const att = await prepareReceiptFiles(files, 1, 0);       // las fotos llegan con lineIndex 0
+        if (!att.photos?.length) throw new BadRequestException('Adjunta al menos una foto');
+        return this.receiptsService.addLinePhotos(id, lineId, att.photos, this.ctx(user));
+    }
+
+    @Delete(':id/lines/:lineId/photos/:attachmentId')
+    async removeLinePhoto(
+        @Param('id', ParseUUIDPipe) id: string, @Param('lineId', ParseUUIDPipe) lineId: string,
+        @Param('attachmentId', ParseUUIDPipe) attachmentId: string, @User() user: any,
+    ) {
+        return this.receiptsService.removeLinePhoto(id, lineId, attachmentId, this.ctx(user));
+    }
+
+    @Post(':id/documents')
+    async addDocuments(@Param('id', ParseUUIDPipe) id: string, @Req() request: FastifyRequest, @User() user: any) {
+        const { files } = await parseMultipartRequest(request);
+        const att = await prepareReceiptFiles(files, 0, 0);
+        if (!att.documents?.length) throw new BadRequestException('Adjunta al menos un documento');
+        return this.receiptsService.addDocuments(id, att.documents, this.ctx(user));
+    }
+
+    @Delete(':id/documents/:attachmentId')
+    async removeDocument(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('attachmentId', ParseUUIDPipe) attachmentId: string,
+        @User() user: any,
+    ) {
+        return this.receiptsService.removeDocument(id, attachmentId, this.ctx(user));
     }
 }

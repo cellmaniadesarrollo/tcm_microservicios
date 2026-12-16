@@ -36,6 +36,16 @@ import { LabelsService } from '../labels/services/labels.service';
 import { OutboxService } from '../outbox/services/outbox.service';
 import { ReceiptInstallationPriceService } from './services/receipt-installation-price.service';
 import { ReceiptShopifyService } from './services/receipt-shopify.service';
+
+
+
+const U = 1_000_000;            // 6 decimales de precisión interna
+const CENT_U = 10_000n;         // 1 centavo = 10_000 unidades internas
+const toU = (n: number) => BigInt(Math.round(n * U));
+/** División entera redondeando half-up (solo valores >= 0) */
+const roundDiv = (a: bigint, b: bigint) => (a + b / 2n) / b;
+/** Quita el ruido de coma flotante sin perder precisión real */
+const round6 = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
 /** Zona horaria del negocio: la fecha por defecto debe ser la local, no la UTC del servidor. */
 const BUSINESS_TZ = 'America/Guayaquil';
 
@@ -46,6 +56,7 @@ const MAX_SALE_PRICE = 9_999_999_999.99;
 const SCALE = 10_000; // el costo tiene 4 decimales: trabajamos en enteros de 1/10 000
 
 const DOC_MIMES = new Set(['application/pdf', 'image/webp', 'image/jpeg', 'image/png']);
+const MAX_DOCUMENTS = 4;
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const MAX_PHOTOS_PER_LINE = 5;
@@ -70,11 +81,15 @@ const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
     [PaymentMethod.CARD]: 'Tarjeta',
     [PaymentMethod.OTHER]: 'Otro',
 };
-
+export interface UpdateReceiptInput extends Omit<CreateReceiptInput, 'clientRequestId' | 'payments' | 'accessKey' | 'lines'> {
+    expectedUpdatedAt: string;
+    removedLineIds?: string[];
+    lines: Array<CreateReceiptInput['lines'][number] & { id?: string }>;
+}
 interface FilePayload { buffer: string; originalname: string; mimetype: string; size: number }
 
 export interface ReceiptFilesPayload {
-    document?: FilePayload;
+    documents?: FilePayload[];          // antes: document?: FilePayload
     photos?: Array<FilePayload & { lineIndex: number }>;
     proofs?: Array<FilePayload & { paymentIndex: number }>;
 }
@@ -129,6 +144,11 @@ export interface CreateReceiptInput {
     }>;
     payments?: Array<{ amount: number; paidAt: string; method: PaymentMethod; reference?: string; note?: string }>;
 }
+
+export type LinePatchInput = Partial<Pick<CreateReceiptInput['lines'][number],
+    'description' | 'quantity' | 'unitCost' | 'discount' | 'purchaseTaxCode' | 'purchaseTaxRate' | 'salePrice' |
+    'warrantyDays' | 'hasTax' | 'priceIncludesTax' | 'billableInSales' | 'billableInRepairOrders' |
+    'installationPrice' | 'units'>> & { expectedUpdatedAt?: string };
 
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
@@ -228,6 +248,59 @@ export class ReceiptsService {
         private readonly installation: ReceiptInstallationPriceService,
         private readonly shopify: ReceiptShopifyService,
     ) { }
+
+    // ───────────────────────── Edición granular ─────────────────────────
+
+    /** Bloquea el ingreso; solo REGISTERED; concurrencia opcional */
+    private async lockEditable(em: EntityManager, receiptId: string, companyId: string, expectedUpdatedAt?: string) {
+        if (!UUID_RE.test(String(receiptId))) throw bad('El ingreso no es válido');
+        const r = await em.findOne(Receipt, { where: { id: receiptId, companyId }, lock: { mode: 'pessimistic_write' } });
+        if (!r) throw new RpcException(new NotFoundException('El ingreso no existe'));
+        if (r.status !== ReceiptStatus.REGISTERED) throw conflict('Solo se puede editar un ingreso en estado Registrado');
+        if (expectedUpdatedAt) {
+            const t = new Date(expectedUpdatedAt).getTime();
+            if (Number.isNaN(t)) throw bad('expectedUpdatedAt no es válido');
+            if (r.updatedAt.getTime() !== t) throw conflict('El ingreso cambió mientras lo editabas. Recárgalo e intenta de nuevo.');
+        }
+        return r;
+    }
+
+    private touch(em: EntityManager, receiptId: string) {
+        return em.update(Receipt, { id: receiptId }, { updatedAt: new Date() });
+    }
+
+    /** Recalcula totales desde las líneas guardadas y valida contra lo pagado */
+    private async refreshTotals(em: EntityManager, receipt: Receipt) {
+        const lines = await em.find(ReceiptLine, { where: { receiptId: receipt.id } });
+        const t = this.calcTotals(lines.map((l) => ({
+            quantity: l.quantity, unitCost: Number(l.unitCost), discount: Number(l.discount),
+            purchaseTaxRate: l.purchaseTaxRate == null ? undefined : Number(l.purchaseTaxRate),
+        })));
+        const paidC = toCents(receipt.paidTotal);
+        if (t.totalC < paidC) throw conflict(`El nuevo total (${fromCents(t.totalC)}) es menor a lo ya pagado (${fromCents(paidC)})`);
+        const after = {
+            subtotal: fromCents(t.subC), discountTotal: fromCents(t.discC), taxTotal: fromCents(t.taxC),
+            total: fromCents(t.totalC), paymentStatus: derivePaymentStatus(paidC, t.totalC),
+        };
+        await em.update(Receipt, { id: receipt.id }, { ...after, updatedAt: new Date() });
+        return after;
+    }
+
+    /** Reutiliza la validación de create para una sola línea */
+    private normalizeOneLine(r: Receipt, line: CreateReceiptInput['lines'][number]) {
+        return this.normalizeInput({
+            clientRequestId: randomUUID(), supplierId: r.supplierId, documentTypeId: r.documentTypeId,
+            issueDate: r.issueDate, lines: [line],
+        }).lines[0];
+    }
+
+    private billableFlags(docType: { forcesBillableLot: boolean }, l: { billableInSales?: boolean; billableInRepairOrders?: boolean }) {
+        const sales = docType.forcesBillableLot ? true : !!l.billableInSales;
+        const repair = !!l.billableInRepairOrders;
+        if (repair && !sales) throw bad('Facturable en órdenes exige facturable en ventas');
+        return { billableInSales: sales, billableInRepairOrders: repair };
+    }
+
 
     /**
      * Datos para armar el formulario de un ingreso nuevo.
@@ -356,23 +429,31 @@ export class ReceiptsService {
                 const branchId = await this.mainBranch.getMainBranchId(companyId, em);
 
                 // ───── Cálculo por línea (manda el servidor) ─────
-                let grossSum = 0, discSum = 0, taxSum = 0;
+                // Regla del SRI: cada línea se redondea a centavos y el IVA se calcula
+                // una sola vez sobre la base acumulada de cada tarifa.
+                let grossC = 0n;                                   // subtotal bruto (antes de descuento), en centavos
+                let discTotC = 0n;                                 // descuento total, en centavos
+                const baseByRate = new Map<bigint, bigint>();      // tarifa (puntos base) -> base neta en centavos
+
                 const prepared = input.lines.map((l, i) => {
                     const label = `Línea ${i + 1}`;
                     const affects = l.affectsInventory !== false;
                     const product = affects ? productById.get(l.productId!)! : undefined;
 
                     // Costo, descuento e impuesto: igual para todas las líneas
-                    const costU = Math.round(l.unitCost * SCALE);
-                    const discU = Math.round((l.discount ?? 0) * SCALE);
-                    const grossU = l.quantity * costU;
+                    const costU = toU(l.unitCost);
+                    const discU = toU(l.discount ?? 0);
+                    const grossU = BigInt(l.quantity) * costU;
                     if (discU > grossU) throw bad(`${label}: el descuento no puede superar el subtotal de la línea`);
-                    const baseU = grossU - discU;
-                    const rateBp = Math.round((l.purchaseTaxRate ?? 0) * 100);
+                    const netU = grossU - discU;
+                    const rateBp = BigInt(Math.round((l.purchaseTaxRate ?? 0) * 100));
 
-                    grossSum += grossU;
-                    discSum += discU;
-                    taxSum += Math.round((baseU * rateBp) / 10_000);
+                    const netC = roundDiv(netU, CENT_U);           // base de la línea, a centavos
+                    const lineDiscC = roundDiv(discU, CENT_U);
+
+                    grossC += netC + lineDiscC;                    // así: subtotal - descuento = Σ netC
+                    discTotC += lineDiscC;
+                    baseByRate.set(rateBp, (baseByRate.get(rateBp) ?? 0n) + netC);
 
                     // Banderas de facturación y chequeo de DEVICE: solo si hay producto
                     let billableInSales = false;
@@ -392,7 +473,8 @@ export class ReceiptsService {
                         id: randomUUID(),
                         line: l,
                         product,
-                        netUnitCost: (baseU / l.quantity / SCALE).toFixed(4),
+                        // El lote guarda 4 decimales; si su columna es de 6, usa toFixed(6)
+                        netUnitCost: (Number(netU) / l.quantity / U).toFixed(4),
                         hasTax: l.hasTax ?? product?.hasTax ?? false,
                         priceIncludesTax: l.priceIncludesTax ?? product?.priceIncludesTax ?? false,
                         billableInSales,
@@ -400,8 +482,11 @@ export class ReceiptsService {
                     };
                 });
 
-                const cents = (u: number) => Math.round(u / 100);
-                const subC = cents(grossSum), discC = cents(discSum), taxC = cents(taxSum);
+                // IVA: base acumulada por tarifa, un único redondeo
+                let taxCBig = 0n;
+                for (const [rateBp, base] of baseByRate) taxCBig += roundDiv(base * rateBp, 10_000n);
+
+                const subC = Number(grossC), discC = Number(discTotC), taxC = Number(taxCBig);
                 const money = (c: number) => (c / 100).toFixed(2);
 
                 const totalC = subC - discC + taxC;
@@ -468,6 +553,10 @@ export class ReceiptsService {
                     : [];
                 const lotByLine = new Map(lots.map((l) => [l.lineRef, l.lotId]));
 
+                // ───── Códigos del proveedor (aprende productos y códigos sin inventario) ─────
+                // Va antes de insertar las líneas para poder enlazar supplierProductCodeId
+                const supplierCodeIds = await this.learnSupplierCodes(em, companyId, input.supplierId, userId, prepared);
+
                 // ───── Líneas: se insertan todas ─────
                 await em.insert(
                     ReceiptLine,
@@ -479,8 +568,8 @@ export class ReceiptsService {
                         description: p.line.description,
                         productId: p.line.productId,                 // undefined si no afecta inventario
                         quantity: p.line.quantity,
-                        unitCost: p.line.unitCost.toFixed(4),
-                        discount: (p.line.discount ?? 0).toFixed(2),
+                        unitCost: p.line.unitCost.toFixed(6),
+                        discount: (p.line.discount ?? 0).toFixed(6),
                         purchaseTaxCode: p.line.purchaseTaxCode,
                         purchaseTaxRate: p.line.purchaseTaxRate?.toFixed(2),
                         salePrice: p.line.salePrice?.toFixed(2),
@@ -489,12 +578,13 @@ export class ReceiptsService {
                         priceIncludesTax: p.priceIncludesTax,
                         billableInSales: p.billableInSales,
                         billableInRepairOrders: p.billableInRepairOrders,
+                        supplierCode: p.line.supplierCode,
+                        supplierDescription: p.line.supplierDescription,
+                        supplierQuantity: p.line.supplierQuantity?.toFixed(6),
+                        supplierProductCodeId: p.line.supplierCode ? supplierCodeIds.get(p.line.supplierCode) : undefined,
                         lotId: lotByLine.get(p.id),                  // undefined sin lote
                     })),
                 );
-
-                // ───── Códigos del proveedor (aprende productos y códigos sin inventario) ─────
-                await this.learnSupplierCodes(em, companyId, input.supplierId, userId, prepared);
 
                 // ───── Pagos iniciales ─────
                 if (payments.length) {
@@ -819,8 +909,8 @@ export class ReceiptsService {
         const lines = dto.lines.map((l, i) => {
             const label = `Línea ${i + 1}`;
             const quantity = Number(l.quantity);
-            const unitCost = Number(l.unitCost);
-            const discount = num(l.discount) ?? 0;
+            const unitCost = round6(Number(l.unitCost));
+            const discount = round6(num(l.discount) ?? 0);
             const rate = num(l.purchaseTaxRate);
 
             if (!isBool(l.affectsInventory)) throw bad(`${label}: affectsInventory debe ser verdadero o falso`);
@@ -868,10 +958,11 @@ export class ReceiptsService {
             }
 
             const supplierCode = l.supplierCode?.trim() || undefined;
-            if (supplierCode && supplierCode.length > 60) throw bad(`${label}: el código del proveedor es demasiado largo`);
+            if (supplierCode && supplierCode.length > 100) throw bad(`${label}: el código del proveedor es demasiado largo`);
             const supplierDescription = l.supplierDescription?.trim() || undefined;
             if (supplierDescription && supplierDescription.length > 300) throw bad(`${label}: la descripción del proveedor es demasiado larga`);
-            const supplierQuantity = num(l.supplierQuantity);
+            const rawSupplierQty = num(l.supplierQuantity);
+            const supplierQuantity = rawSupplierQty === undefined ? undefined : round6(rawSupplierQty);
             if (supplierQuantity !== undefined && (!Number.isFinite(supplierQuantity) || supplierQuantity <= 0)) {
                 throw bad(`${label}: cantidad del proveedor inválida`);
             }
@@ -967,11 +1058,13 @@ export class ReceiptsService {
         }
 
         const items: Array<{ kind: AttachmentKind; f: FilePayload; buf: Buffer; lineIndex?: number }> = [];
-        if (files.document) {
-            const buf = Buffer.from(files.document.buffer, 'base64');
-            if (!DOC_MIMES.has(files.document.mimetype)) throw bad('El documento debe ser un PDF o una imagen');
-            if (buf.length > MAX_DOCUMENT_BYTES) throw bad('El documento es demasiado grande');
-            items.push({ kind: AttachmentKind.DOCUMENT, f: files.document, buf });
+        const documents = files.documents ?? [];
+        if (documents.length > MAX_DOCUMENTS) throw bad(`Máximo ${MAX_DOCUMENTS} documentos por ingreso`);
+        for (const f of documents) {
+            const buf = Buffer.from(f.buffer, 'base64');
+            if (!DOC_MIMES.has(f.mimetype)) throw bad('El documento debe ser un PDF o una imagen');
+            if (buf.length > MAX_DOCUMENT_BYTES) throw bad(`El documento ${f.originalname} es demasiado grande`);
+            items.push({ kind: AttachmentKind.DOCUMENT, f, buf });
         }
         for (const f of photos) {
             const buf = Buffer.from(f.buffer, 'base64');
@@ -1072,6 +1165,7 @@ export class ReceiptsService {
             discountTotal: r.discountTotal,
             taxTotal: r.taxTotal,
             total: r.total,
+            updatedAt: r.updatedAt,
             lines: lines.map((l) => ({
                 id: l.id,
                 lineNo: l.lineNo,
@@ -1158,25 +1252,27 @@ export class ReceiptsService {
         return out;
     }
 
-    /** Documento escaneado de cada ingreso, con URL firmada (30 min). */
+    /** Documentos escaneados de cada ingreso, con URL firmada (30 min). */
     private async loadListDocuments(receiptIds: string[]) {
-        const out = new Map<string, { url: string; mimeType: string; originalName: string }>();
+        const out = new Map<string, Array<{ id: string; url: string; mimeType: string; originalName: string }>>();
         if (!receiptIds.length) return out;
 
         const docs = await this.dataSource.manager.find(ReceiptAttachment, {
             where: { receiptId: In(receiptIds), kind: AttachmentKind.DOCUMENT },
-            select: { id: true, receiptId: true, fileKey: true, mimeType: true, originalName: true },
+            select: { id: true, receiptId: true, fileKey: true, mimeType: true, originalName: true, sortOrder: true },
+            order: { sortOrder: 'ASC' },
         });
-
-        await Promise.all(
-            docs.map(async (d) => {
-                out.set(d.receiptId, {
-                    url: await this.s3.getPresignedUrl(d.fileKey),
-                    mimeType: d.mimeType,
-                    originalName: d.originalName,
-                });
-            }),
-        );
+        const mapped = await Promise.all(docs.map(async (d) => ({
+            receiptId: d.receiptId, id: d.id,
+            url: await this.s3.getPresignedUrl(d.fileKey),
+            mimeType: d.mimeType, originalName: d.originalName,
+        })));
+        for (const m of mapped) {
+            const { receiptId, ...rest } = m;
+            const list = out.get(receiptId) ?? [];
+            list.push(rest);
+            out.set(receiptId, list);
+        }
         return out;
     }
     async list(query: ListReceiptsQuery, companyId: string) {
@@ -1313,7 +1409,8 @@ export class ReceiptsService {
                 linesCount: Number(r.linesCount),
                 unitsCount: Number(r.unitsCount),
                 hasDocument: r.hasDocument === true || r.hasDocument === 't',
-                document: documentByReceipt.get(r.id) ?? null,
+                documents: documentByReceipt.get(r.id) ?? [],
+                document: documentByReceipt.get(r.id)?.[0] ?? null,   // compat con el front actual
                 products: linesByReceipt.get(r.id) ?? [],
                 createdAt: r.createdAt,
                 createdById: r.createdById,
@@ -1436,7 +1533,8 @@ export class ReceiptsService {
             sizeBytes: a.sizeBytes,
             url: await this.s3.getPresignedUrl(a.fileKey), // válida 30 min
         });
-        const documentAtt = attachments.find((a) => a.kind === AttachmentKind.DOCUMENT);
+        const documentAtts = attachments.filter((a) => a.kind === AttachmentKind.DOCUMENT);
+        const documents = await Promise.all(documentAtts.map(mapAttachment));
         const photosByLine = new Map<string, Awaited<ReturnType<typeof mapAttachment>>[]>();
         await Promise.all(
             attachments
@@ -1449,17 +1547,22 @@ export class ReceiptsService {
                 }),
         );
 
+        const editStates = await this.stock.getLotEditStates(
+            em,
+            lines.filter((l) => l.lotId).map((l) => ({ lotId: l.lotId!, quantity: l.quantity })),
+            r.branchId,
+            false,
+        );
+
         // ───── Líneas ─────
         const mappedLines = lines.map((l) => {
             const lot = l.lotId ? lotById.get(l.lotId) : undefined;
             const bal = l.lotId ? balanceByLot.get(l.lotId) : undefined;
 
             // Importes de la línea según el documento (informativos)
-            const grossU = l.quantity * Math.round(Number(l.unitCost) * SCALE);
-            const discU = Math.round(Number(l.discount) * SCALE);
-            const baseU = grossU - discU;
-            const rateBp = Math.round(Number(l.purchaseTaxRate ?? 0) * 100);
-            const taxU = Math.round((baseU * rateBp) / 10_000);
+            const netU = BigInt(l.quantity) * toU(Number(l.unitCost)) - toU(Number(l.discount));
+            const netC = roundDiv(netU, CENT_U);
+            const taxC = roundDiv(netC * BigInt(Math.round(Number(l.purchaseTaxRate ?? 0) * 100)), 10_000n);
 
             return {
                 id: l.id,
@@ -1485,8 +1588,8 @@ export class ReceiptsService {
                     discount: l.discount,
                     taxCode: l.purchaseTaxCode ?? null,
                     taxRate: l.purchaseTaxRate ?? null,
-                    subtotal: fromCents(Math.round(baseU / 100)),   // sin impuesto, con descuento
-                    taxAmount: fromCents(Math.round(taxU / 100)),
+                    subtotal: fromCents(Number(netC)),   // sin impuesto, con descuento
+                    taxAmount: fromCents(Number(taxC)),
                 },
                 // Configuración con la que nació el lote (null si no afecta inventario)
                 lotConfig: l.affectsInventory
@@ -1511,6 +1614,11 @@ export class ReceiptsService {
                         consumed: lot.quantityReceived - (bal?.onHand ?? 0),
                     }
                     : null,
+                canEdit: r.status === ReceiptStatus.REGISTERED
+                    && (!l.lotId || !!editStates.get(l.lotId)?.intact),
+                edit: !l.lotId
+                    ? { frozen: false, reason: null }
+                    : { frozen: !editStates.get(l.lotId)?.intact, reason: editStates.get(l.lotId)?.reason ?? null },
                 units: unitsByLot.get(l.lotId ?? '') ?? [],   // vacío en productos por cantidad
                 photos: photosByLine.get(l.id) ?? [],
             };
@@ -1569,7 +1677,10 @@ export class ReceiptsService {
                 voidedAt: r.voidedAt ?? null,
                 voidReason: r.voidReason ?? null,
             },
-            document: documentAtt ? await mapAttachment(documentAtt) : null,
+            updatedAt: r.updatedAt,
+            canEdit: r.status === ReceiptStatus.REGISTERED,
+            documents,
+            document: documents[0] ?? null,   // compat
             lines: mappedLines,
             unitsTruncated,
             history: history.items.map((h) => ({
@@ -1582,6 +1693,371 @@ export class ReceiptsService {
         };
     }
 
+
+
+
+    // ───────────────────────── Edición de cabecera y adjuntos ─────────────────────────
+
+    async updateHeader(
+        receiptId: string,
+        dto: { expectedUpdatedAt?: string; supplierId?: string; documentTypeId?: string; documentNumber?: string | null; issueDate?: string; notes?: string | null },
+        companyId: string, userId: string,
+    ) {
+        if (!dto || typeof dto !== 'object') throw bad('Datos inválidos');
+        const patch: Record<string, any> = {};
+
+        if (dto.supplierId !== undefined) {
+            if (!UUID_RE.test(String(dto.supplierId))) throw bad('El proveedor no es válido');
+            patch.supplierId = dto.supplierId;
+        }
+        if (dto.documentTypeId !== undefined) {
+            if (!UUID_RE.test(String(dto.documentTypeId))) throw bad('El tipo de documento no es válido');
+            patch.documentTypeId = dto.documentTypeId;
+        }
+        if (dto.documentNumber !== undefined) {
+            const n = dto.documentNumber?.trim() || null;
+            if (n && n.length > 50) throw bad('El número de documento es demasiado largo');
+            patch.documentNumber = n;
+        }
+        if (dto.issueDate !== undefined) {
+            const d = String(dto.issueDate);
+            if (!DATE_RE.test(d) || new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) !== d) throw bad('La fecha de emisión no es válida');
+            if (d > new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TZ })) throw bad('La fecha de emisión no puede ser futura');
+            patch.issueDate = d;
+        }
+        if (dto.notes !== undefined) {
+            const n = dto.notes?.trim() || null;
+            if (n && n.length > 2000) throw bad('Las notas admiten máximo 2000 caracteres');
+            patch.notes = n;
+        }
+        if (!Object.keys(patch).length) throw bad('No hay cambios');
+
+        try {
+            return await this.dataSource.transaction(async (em) => {
+                const r = await this.lockEditable(em, receiptId, companyId, dto.expectedUpdatedAt);
+
+                if (patch.supplierId && !(await em.exists(Supplier, { where: { id: patch.supplierId, companyId, status: true } }))) {
+                    throw bad('El proveedor no existe o está inactivo');
+                }
+                if (patch.documentTypeId && patch.documentTypeId !== r.documentTypeId) {
+                    const [nt, ot] = await Promise.all([
+                        em.findOne(ReceiptDocumentType, { where: { id: patch.documentTypeId, companyId, status: true }, select: { id: true, forcesBillableLot: true } }),
+                        em.findOne(ReceiptDocumentType, { where: { id: r.documentTypeId }, select: { id: true, forcesBillableLot: true } }),
+                    ]);
+                    if (!nt) throw bad('El tipo de documento no existe o está inactivo');
+                    // forcesBillableLot decide las banderas de los lotes: cambiarlo dejaría lotes inconsistentes
+                    if (nt.forcesBillableLot !== ot?.forcesBillableLot
+                        && await em.exists(ReceiptLine, { where: { receiptId, affectsInventory: true } })) {
+                        throw conflict('Ese tipo de documento factura distinto a los lotes ya creados; no se puede cambiar');
+                    }
+                }
+
+                const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
+                for (const [k, v] of Object.entries(patch)) {
+                    const cur = (r as any)[k] ?? null;
+                    if (cur !== v) { before[k] = cur; after[k] = v; }
+                }
+                if (!Object.keys(after).length) return this.summary(em, companyId, receiptId, false);
+
+                await em.update(Receipt, { id: receiptId }, { ...patch, updatedAt: new Date() });
+                await this.audit.log(em, { companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId, before, after });
+                return this.summary(em, companyId, receiptId, false);
+            });
+        } catch (error: any) {
+            if (error?.code === '23505' && String(error.constraint ?? '') === 'uq_receipts_supplier_document') {
+                throw conflict('Ya existe un ingreso con ese número de documento para este proveedor y tipo de documento');
+            }
+            throw error;
+        }
+    }
+
+    async addDocuments(receiptId: string, docs: FilePayload[], companyId: string, userId: string) {
+        if (!docs?.length) throw bad('Adjunta al menos un documento');
+        const uploaded = await this.uploadAttachments(companyId, receiptId, 0, { documents: docs });
+        try {
+            return await this.dataSource.transaction(async (em) => {
+                await this.lockEditable(em, receiptId, companyId);   // serializa: el conteo es seguro
+                const current = await em.count(ReceiptAttachment, { where: { receiptId, kind: AttachmentKind.DOCUMENT } });
+                if (current + uploaded.length > MAX_DOCUMENTS) throw bad(`Máximo ${MAX_DOCUMENTS} documentos por ingreso`);
+                const order = await em.count(ReceiptAttachment, { where: { receiptId } });
+                await em.insert(ReceiptAttachment, uploaded.map((u, i) => ({
+                    receiptId, companyId, kind: AttachmentKind.DOCUMENT, fileKey: u.key,
+                    originalName: u.originalName, mimeType: u.mimeType, sizeBytes: u.size,
+                    sortOrder: order + i, createdById: userId,
+                })));
+                await this.touch(em, receiptId);
+                await this.audit.log(em, {
+                    companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId,
+                    before: { documents: current }, after: { documents: current + uploaded.length },
+                });
+                return this.summary(em, companyId, receiptId, false);
+            });
+        } catch (e) {
+            await this.cleanupUploads(uploaded);
+            throw e;
+        }
+    }
+
+    async removeDocument(receiptId: string, attachmentId: string, companyId: string, userId: string) {
+        if (!UUID_RE.test(String(attachmentId))) throw bad('El documento no es válido');
+        let oldKey: string | undefined;
+        const result = await this.dataSource.transaction(async (em) => {
+            await this.lockEditable(em, receiptId, companyId);
+            const old = await em.findOne(ReceiptAttachment, {
+                where: { id: attachmentId, receiptId, kind: AttachmentKind.DOCUMENT },
+            });
+            if (!old) throw new RpcException(new NotFoundException('El documento no existe'));
+            oldKey = old.fileKey;
+            await em.delete(ReceiptAttachment, { id: old.id });
+            await this.touch(em, receiptId);
+            await this.audit.log(em, {
+                companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId,
+                before: { document: old.originalName }, after: { document: null },
+            });
+            return this.summary(em, companyId, receiptId, false);
+        });
+        await this.s3Cleanup(oldKey);
+        return result;
+    }
+
+    async addLinePhotos(receiptId: string, lineId: string, photos: FilePayload[], companyId: string, userId: string) {
+        if (!UUID_RE.test(String(lineId))) throw bad('La línea no es válida');
+        if (!photos?.length) throw bad('Adjunta al menos una foto');
+        const uploaded = await this.uploadAttachments(companyId, receiptId, 1, { photos: photos.map((p) => ({ ...p, lineIndex: 0 })) });
+        try {
+            return await this.dataSource.transaction(async (em) => {
+                await this.lockEditable(em, receiptId, companyId);
+                if (!(await em.exists(ReceiptLine, { where: { id: lineId, receiptId } }))) throw bad('La línea no pertenece a este ingreso');
+                const current = await em.count(ReceiptAttachment, { where: { receiptId, receiptLineId: lineId, kind: AttachmentKind.PHOTO } });
+                if (current + uploaded.length > MAX_PHOTOS_PER_LINE) throw bad(`Máximo ${MAX_PHOTOS_PER_LINE} fotos por producto`);
+                const order = await em.count(ReceiptAttachment, { where: { receiptId } });
+                await em.insert(ReceiptAttachment, uploaded.map((u, i) => ({
+                    receiptId, companyId, kind: AttachmentKind.PHOTO, receiptLineId: lineId, fileKey: u.key,
+                    originalName: u.originalName, mimeType: u.mimeType, sizeBytes: u.size, sortOrder: order + i, createdById: userId,
+                })));
+                await this.touch(em, receiptId);
+                return this.summary(em, companyId, receiptId, false);
+            });
+        } catch (e) {
+            await this.cleanupUploads(uploaded);
+            throw e;
+        }
+    }
+
+    async removeLinePhoto(receiptId: string, lineId: string, attachmentId: string, companyId: string, userId: string) {
+        let key: string | undefined;
+        const result = await this.dataSource.transaction(async (em) => {
+            await this.lockEditable(em, receiptId, companyId);
+            const a = await em.findOne(ReceiptAttachment, { where: { id: attachmentId, receiptId, receiptLineId: lineId, kind: AttachmentKind.PHOTO } });
+            if (!a) throw new RpcException(new NotFoundException('La foto no existe'));
+            key = a.fileKey;
+            await em.delete(ReceiptAttachment, { id: a.id });
+            await this.touch(em, receiptId);
+            return this.summary(em, companyId, receiptId, false);
+        });
+        await this.s3Cleanup(key);
+        return result;
+    }
+
+    // ───────────────────────── Edición de líneas ─────────────────────────
+
+    async updateLine(receiptId: string, lineId: string, patchIn: LinePatchInput, companyId: string, userId: string) {
+        if (!UUID_RE.test(String(lineId))) throw bad('La línea no es válida');
+        const { expectedUpdatedAt, ...raw } = patchIn ?? {};
+        const patch = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined)) as Omit<LinePatchInput, 'expectedUpdatedAt'>;
+        if (!Object.keys(patch).length) throw bad('No hay cambios');
+
+        let outboxIds: string[] = [];
+        const result = await this.dataSource.transaction(async (em) => {
+            const receipt = await this.lockEditable(em, receiptId, companyId, expectedUpdatedAt);
+            const ex = await em.findOne(ReceiptLine, { where: { id: lineId, receiptId } });
+            if (!ex) throw bad('La línea no pertenece a este ingreso');
+
+            const docType = await em.findOneOrFail(ReceiptDocumentType, { where: { id: receipt.documentTypeId }, select: { id: true, forcesBillableLot: true } });
+            const product = ex.productId
+                ? await em.findOneOrFail(Product, { where: { id: ex.productId, companyId }, select: { id: true, trackingMode: true } })
+                : null;
+            const serial = product?.trackingMode === TrackingMode.SERIAL;
+
+            // Seriales actuales (solo hacen falta si es serializado)
+            let units: Array<{ serials: string[] }> | undefined;
+            if (serial && ex.lotId) {
+                const us = await em.find(StockUnit, { where: { lotId: ex.lotId }, order: { createdAt: 'ASC' } });
+                const ss = us.length ? await em.find(StockUnitSerial, { where: { unitId: In(us.map((u) => u.id)) }, order: { position: 'ASC' } }) : [];
+                units = us.map((u) => ({ serials: ss.filter((s) => s.unitId === u.id).map((s) => s.value) }));
+            }
+
+            const merged: CreateReceiptInput['lines'][number] = {
+                productId: ex.productId ?? undefined, affectsInventory: ex.affectsInventory,
+                description: ex.description ?? undefined,
+                quantity: ex.quantity, unitCost: Number(ex.unitCost), discount: Number(ex.discount),
+                purchaseTaxCode: ex.purchaseTaxCode ?? undefined,
+                purchaseTaxRate: ex.purchaseTaxRate != null ? Number(ex.purchaseTaxRate) : undefined,
+                salePrice: ex.salePrice != null ? Number(ex.salePrice) : undefined,
+                warrantyDays: ex.warrantyDays, hasTax: ex.hasTax, priceIncludesTax: ex.priceIncludesTax,
+                billableInSales: ex.billableInSales, billableInRepairOrders: ex.billableInRepairOrders,
+                units, ...patch,
+            };
+            if (serial) merged.quantity = merged.units?.length ?? 0;
+
+            const l = this.normalizeOneLine(receipt, merged);
+            const netUnitCost = this.calcTotals([l]).netUnitCosts[0];
+
+            const fields: any = {
+                description: l.description ?? null,
+                quantity: l.quantity,
+                unitCost: l.unitCost.toFixed(6),
+                discount: (l.discount ?? 0).toFixed(6),
+                purchaseTaxCode: l.purchaseTaxCode ?? null,
+                purchaseTaxRate: l.purchaseTaxRate?.toFixed(2) ?? null,
+            };
+
+            if (ex.lotId) {
+                // Línea con inventario: solo si el lote está intacto
+                const st = (await this.stock.getLotEditStates(em, [{ lotId: ex.lotId, quantity: ex.quantity }], receipt.branchId, true)).get(ex.lotId);
+                if (!st?.intact) throw conflict(`${st?.reason ?? 'El lote ya tuvo cambios'}; la línea es inmutable`);
+
+                const flags = this.billableFlags(docType, l);
+                Object.assign(fields, {
+                    salePrice: l.salePrice!.toFixed(2), warrantyDays: l.warrantyDays ?? 0,
+                    hasTax: l.hasTax, priceIncludesTax: l.priceIncludesTax, ...flags,
+                });
+                await this.stock.updateInboundLot(em, {
+                    companyId, userId, branchId: receipt.branchId, lotId: ex.lotId,
+                    reference: { type: 'RECEIPT', id: receiptId },
+                    line: {
+                        lineRef: ex.id, productId: ex.productId!, trackingMode: product!.trackingMode,
+                        quantity: l.quantity, unitCost: netUnitCost, salePrice: l.salePrice!, warrantyDays: l.warrantyDays ?? 0,
+                        hasTax: !!l.hasTax, priceIncludesTax: !!l.priceIncludesTax, ...flags,
+                        serialUnits: l.units?.map((u) => u.serials),
+                    },
+                });
+                outboxIds = await this.installation.apply(em, companyId, userId, [{ productId: ex.productId!, installationPrice: l.installationPrice }]);
+            }
+
+            await em.update(ReceiptLine, { id: ex.id }, fields);
+
+            const beforeTotals = { total: receipt.total };
+            const after = await this.refreshTotals(em, receipt);
+            await this.audit.log(em, {
+                companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId,
+                before: { ...beforeTotals, [`Línea ${ex.lineNo}`]: `cant ${ex.quantity} · costo ${ex.unitCost} · desc ${ex.discount} · venta ${ex.salePrice ?? '—'}` },
+                after: { total: after.total, [`Línea ${ex.lineNo}`]: `cant ${fields.quantity} · costo ${fields.unitCost} · desc ${fields.discount} · venta ${fields.salePrice ?? '—'}` },
+            });
+            return this.summary(em, companyId, receiptId, false);
+        });
+        void this.outbox.dispatchNow(outboxIds);
+        return result;
+    }
+
+    async addLine(receiptId: string, dto: CreateReceiptInput['lines'][number] & { expectedUpdatedAt?: string }, companyId: string, userId: string) {
+        const { expectedUpdatedAt, ...lineIn } = dto ?? ({} as any);
+        let outboxIds: string[] = [];
+        const result = await this.dataSource.transaction(async (em) => {
+            const receipt = await this.lockEditable(em, receiptId, companyId, expectedUpdatedAt);
+            const l = this.normalizeOneLine(receipt, lineIn);
+
+            const [{ max, count }] = await em.query(
+                'SELECT COALESCE(MAX(line_no), 0) AS max, COUNT(*)::int AS count FROM receipt_lines WHERE receipt_id = $1', [receiptId]);
+            if (count >= MAX_LINES) throw bad(`Un ingreso admite hasta ${MAX_LINES} líneas`);
+
+            const id = randomUUID();
+            const netUnitCost = this.calcTotals([l]).netUnitCosts[0];
+            const row: any = {
+                id, receiptId, lineNo: Number(max) + 1, affectsInventory: l.affectsInventory !== false,
+                description: l.description, productId: l.productId, quantity: l.quantity,
+                unitCost: l.unitCost.toFixed(6), discount: (l.discount ?? 0).toFixed(6),
+                purchaseTaxCode: l.purchaseTaxCode, purchaseTaxRate: l.purchaseTaxRate?.toFixed(2),
+                supplierCode: l.supplierCode, supplierDescription: l.supplierDescription,
+                supplierQuantity: l.supplierQuantity?.toFixed(6), warrantyDays: 0,
+                hasTax: false, priceIncludesTax: false, billableInSales: false, billableInRepairOrders: false,
+            };
+
+            if (l.affectsInventory !== false) {
+                const docType = await em.findOneOrFail(ReceiptDocumentType, { where: { id: receipt.documentTypeId }, select: { id: true, forcesBillableLot: true } });
+                const p = await em.findOne(Product, {
+                    where: { id: l.productId!, companyId, status: true },
+                    select: { id: true, kind: true, trackingMode: true, hasTax: true, priceIncludesTax: true, billableInSales: true, billableInRepairOrders: true },
+                });
+                if (!p) throw bad('El producto no existe o está inactivo');
+                if (p.kind === ProductKind.DEVICE && p.trackingMode !== TrackingMode.SERIAL) throw bad('Un equipo debe ser serializado');
+
+                const flags = this.billableFlags(docType, {
+                    billableInSales: l.billableInSales ?? p.billableInSales,
+                    billableInRepairOrders: l.billableInRepairOrders ?? (p.billableInRepairOrders && (docType.forcesBillableLot || (l.billableInSales ?? p.billableInSales))),
+                });
+                const hasTax = l.hasTax ?? p.hasTax, priceIncludesTax = l.priceIncludesTax ?? p.priceIncludesTax;
+                const qty = p.trackingMode === TrackingMode.SERIAL ? (l.units?.length ?? 0) : l.quantity;
+
+                const [lot] = await this.stock.registerInbound(em, {
+                    companyId, userId, branchId: receipt.branchId, originType: LotOriginType.RECEIPT,
+                    reference: { type: 'RECEIPT', id: receiptId },
+                    lines: [{
+                        lineRef: id, productId: l.productId!, trackingMode: p.trackingMode, quantity: qty,
+                        unitCost: netUnitCost, salePrice: l.salePrice!, warrantyDays: l.warrantyDays!,
+                        hasTax, priceIncludesTax, ...flags, serialUnits: l.units?.map((u) => u.serials),
+                    }],
+                });
+                Object.assign(row, {
+                    quantity: qty, salePrice: l.salePrice!.toFixed(2), warrantyDays: l.warrantyDays!,
+                    hasTax, priceIncludesTax, ...flags, lotId: lot.lotId,
+                });
+            }
+
+            const codeIds = await this.learnSupplierCodes(em, companyId, receipt.supplierId, userId, [{ line: l }]);
+            if (l.supplierCode) row.supplierProductCodeId = codeIds.get(l.supplierCode);
+            await em.insert(ReceiptLine, row);
+
+            outboxIds = await this.installation.apply(em, companyId, userId, [l]);
+            const after = await this.refreshTotals(em, receipt);
+            await this.audit.log(em, {
+                companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId,
+                before: { total: receipt.total, linesCount: count }, after: { total: after.total, linesCount: count + 1 },
+            });
+            return this.summary(em, companyId, receiptId, false);
+        });
+        void this.outbox.dispatchNow(outboxIds);
+        return result;
+    }
+
+    async removeLine(receiptId: string, lineId: string, companyId: string, userId: string) {
+        if (!UUID_RE.test(String(lineId))) throw bad('La línea no es válida');
+        const keys: string[] = [];
+        const result = await this.dataSource.transaction(async (em) => {
+            const receipt = await this.lockEditable(em, receiptId, companyId);
+            const lines = await em.find(ReceiptLine, { where: { receiptId }, order: { lineNo: 'ASC' } });
+            const ex = lines.find((x) => x.id === lineId);
+            if (!ex) throw bad('La línea no pertenece a este ingreso');
+            if (lines.length === 1) throw bad('El ingreso debe tener al menos una línea');
+
+            if (ex.lotId) {
+                const st = (await this.stock.getLotEditStates(em, [{ lotId: ex.lotId, quantity: ex.quantity }], receipt.branchId, true)).get(ex.lotId);
+                if (!st?.intact) throw conflict(`${st?.reason ?? 'El lote ya tuvo cambios'}; no se puede quitar la línea`);
+            }
+
+            const atts = await em.find(ReceiptAttachment, { where: { receiptId, receiptLineId: lineId } });
+            keys.push(...atts.map((a) => a.fileKey));
+            if (atts.length) await em.delete(ReceiptAttachment, { receiptId, receiptLineId: lineId });
+            if (ex.lotId) await this.stock.removeInboundLots(em, companyId, [ex.lotId]);
+            await em.delete(ReceiptLine, { id: lineId });
+
+            // Renumera sin chocar con el índice único (receipt_id, line_no)
+            await em.query('UPDATE receipt_lines SET line_no = line_no + 1000 WHERE receipt_id = $1', [receiptId]);
+            await em.query(
+                `UPDATE receipt_lines r SET line_no = s.rn
+             FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY line_no) AS rn FROM receipt_lines WHERE receipt_id = $1) s
+             WHERE r.id = s.id`, [receiptId]);
+
+            const after = await this.refreshTotals(em, receipt);   // falla si el total queda bajo lo pagado
+            await this.audit.log(em, {
+                companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId,
+                before: { total: receipt.total, linesCount: lines.length }, after: { total: after.total, linesCount: lines.length - 1 },
+            });
+            return this.summary(em, companyId, receiptId, false);
+        });
+        await Promise.all(keys.map((k) => this.s3.deleteObject(k)));
+        return result;
+    }
 
     /** Consulta el SRI y guarda el XML en S3. Nunca falla: sin XML, el ingreso se guarda igual. */
     private async fetchSourceXml(accessKey: string, companyId: string, receiptId: string) {
@@ -1711,6 +2187,310 @@ export class ReceiptsService {
                 items: [],
                 message: 'El ingreso se guardó, pero no se pudo imprimir. Reimprime desde la lista.',
             };
+        }
+    }
+    private calcTotals(lines: Array<{ quantity: number; unitCost: number; discount?: number; purchaseTaxRate?: number }>) {
+        let grossC = 0n, discTotC = 0n;
+        const baseByRate = new Map<bigint, bigint>();
+        const netUnitCosts: string[] = [];
+
+        lines.forEach((l, i) => {
+            const grossU = BigInt(l.quantity) * toU(l.unitCost);
+            const discU = toU(l.discount ?? 0);
+            if (discU > grossU) throw bad(`Línea ${i + 1}: el descuento no puede superar el subtotal de la línea`);
+            const netU = grossU - discU;
+            const rateBp = BigInt(Math.round((l.purchaseTaxRate ?? 0) * 100));
+            const netC = roundDiv(netU, CENT_U);
+            const lineDiscC = roundDiv(discU, CENT_U);
+            grossC += netC + lineDiscC;
+            discTotC += lineDiscC;
+            baseByRate.set(rateBp, (baseByRate.get(rateBp) ?? 0n) + netC);
+            netUnitCosts.push((Number(netU) / l.quantity / U).toFixed(4));
+        });
+
+        let taxBig = 0n;
+        for (const [rateBp, base] of baseByRate) taxBig += roundDiv(base * rateBp, 10_000n);
+        const subC = Number(grossC), discC = Number(discTotC), taxC = Number(taxBig);
+        return { subC, discC, taxC, totalC: subC - discC + taxC, netUnitCosts };
+    }
+
+    /** Una línea congelada no admite ningún cambio en lo que dice el lote/documento */
+    private assertFrozenUnchanged(ex: ReceiptLine, l: CreateReceiptInput['lines'][number], label: string, reason?: string) {
+        const diffs =
+            Number(ex.unitCost) !== l.unitCost ||
+            Number(ex.discount) !== (l.discount ?? 0) ||
+            ex.quantity !== l.quantity ||
+            Number(ex.purchaseTaxRate ?? 0) !== (l.purchaseTaxRate ?? 0) ||
+            (ex.purchaseTaxCode ?? '') !== (l.purchaseTaxCode ?? '') ||
+            Number(ex.salePrice ?? 0) !== (l.salePrice ?? 0) ||
+            ex.warrantyDays !== (l.warrantyDays ?? 0) ||
+            (l.hasTax !== undefined && l.hasTax !== ex.hasTax) ||
+            (l.priceIncludesTax !== undefined && l.priceIncludesTax !== ex.priceIncludesTax) ||
+            (l.billableInSales !== undefined && l.billableInSales !== ex.billableInSales) ||
+            (l.billableInRepairOrders !== undefined && l.billableInRepairOrders !== ex.billableInRepairOrders);
+        if (diffs) throw conflict(`${label}: ${reason ?? 'el lote ya tuvo cambios'}; no se puede modificar`);
+    }
+    async update(receiptId: string, dto: UpdateReceiptInput, companyId: string, userId: string) {
+        if (!UUID_RE.test(String(receiptId))) throw bad('El ingreso no es válido');
+        if (!dto || !Array.isArray(dto.lines)) throw bad('Datos del ingreso inválidos');
+        const expected = new Date(dto.expectedUpdatedAt).getTime();
+        if (Number.isNaN(expected)) throw bad('expectedUpdatedAt no es válido');
+
+        const lineIds = dto.lines.map((l) => l.id);
+        const keptIds = lineIds.filter((x): x is string => !!x);
+        const removedIds = dto.removedLineIds ?? [];
+        for (const id of [...keptIds, ...removedIds]) if (!UUID_RE.test(String(id))) throw bad('Una línea no es válida');
+        if (new Set(keptIds).size !== keptIds.length) throw bad('Hay líneas repetidas');
+
+        // Reutiliza la normalización de create; accessKey y pagos no se editan aquí
+        const input = this.normalizeInput({
+            ...dto, clientRequestId: randomUUID(), payments: undefined, accessKey: undefined,
+        } as unknown as CreateReceiptInput);
+
+        const photoKeys: string[] = [];
+        let outboxIds: string[] = [];
+
+        try {
+            const result = await this.dataSource.transaction(async (em) => {
+                const receipt = await em.findOne(Receipt, {
+                    where: { id: receiptId, companyId },
+                    lock: { mode: 'pessimistic_write' },
+                });
+                if (!receipt) throw new RpcException(new NotFoundException('El ingreso no existe'));
+                if (receipt.status !== ReceiptStatus.REGISTERED) throw conflict('Solo se puede editar un ingreso en estado Registrado');
+                if (receipt.updatedAt.getTime() !== expected) {
+                    throw conflict('El ingreso cambió mientras lo editabas (por ejemplo, se registró un pago). Recárgalo e intenta de nuevo.');
+                }
+                const branchId = receipt.branchId;
+
+                // ───── Líneas actuales y cobertura ─────
+                const existing = await em.find(ReceiptLine, { where: { receiptId }, order: { lineNo: 'ASC' } });
+                const byId = new Map(existing.map((e) => [e.id, e]));
+                for (const id of keptIds) if (!byId.has(id)) throw bad('Una línea no pertenece a este ingreso');
+                for (const id of removedIds) {
+                    if (!byId.has(id)) throw bad('Una línea a quitar no pertenece a este ingreso');
+                    if (keptIds.includes(id)) throw bad('Una línea no puede ir a la vez en lines y removedLineIds');
+                }
+                for (const e of existing) {
+                    if (!keptIds.includes(e.id) && !removedIds.includes(e.id)) {
+                        throw conflict('El ingreso tiene líneas que no vienen en la solicitud. Recárgalo e intenta de nuevo.');
+                    }
+                }
+
+                // ───── Estado de los lotes (bloquea lotes y saldos) ─────
+                const withLot = existing.filter((e) => e.lotId);
+                const states = await this.stock.getLotEditStates(
+                    em, withLot.map((e) => ({ lotId: e.lotId!, quantity: e.quantity })), branchId, true,
+                );
+
+                // ───── Referencias ─────
+                const supplierOk = await em.exists(Supplier, { where: { id: input.supplierId, companyId, status: true } });
+                if (!supplierOk) throw bad('El proveedor no existe o está inactivo');
+                const docType = await em.findOne(ReceiptDocumentType, {
+                    where: { id: input.documentTypeId, companyId, status: true },
+                    select: { id: true, forcesBillableLot: true },
+                });
+                if (!docType) throw bad('El tipo de documento no existe o está inactivo');
+
+                const productIds = [...new Set(input.lines.filter((l) => l.affectsInventory !== false).map((l) => l.productId!))];
+                const products = productIds.length
+                    ? await em.find(Product, {
+                        where: { id: In(productIds), companyId, status: true },
+                        select: { id: true, kind: true, trackingMode: true, hasTax: true, priceIncludesTax: true, billableInSales: true, billableInRepairOrders: true },
+                    })
+                    : [];
+                if (products.length !== productIds.length) throw bad('Alguno de los productos no existe o está inactivo');
+                const productById = new Map(products.map((p) => [p.id, p]));
+
+                // ───── Plan: qué pasa con cada línea ─────
+                type Plan = { i: number; l: (typeof input.lines)[number]; kind: 'new' | 'update'; ex?: ReceiptLine; frozen: boolean; newId: string };
+                const toRemove: ReceiptLine[] = removedIds.map((id) => byId.get(id)!);
+
+                const plan: Plan[] = input.lines.map((l, i) => {
+                    const id = lineIds[i];
+                    if (!id) return { i, l, kind: 'new', frozen: false, newId: randomUUID() };
+                    const ex = byId.get(id)!;
+                    const sameKind = ex.affectsInventory === (l.affectsInventory !== false)
+                        && (ex.productId ?? null) === (l.productId ?? null);
+                    if (!sameKind) {                         // cambió el producto o el tipo: quitar + agregar
+                        toRemove.push(ex);
+                        return { i, l, kind: 'new', frozen: false, newId: randomUUID() };
+                    }
+                    const st = ex.lotId ? states.get(ex.lotId) : undefined;
+                    const frozen = !!ex.lotId && !st?.intact;
+                    if (frozen) this.assertFrozenUnchanged(ex, l, `Línea ${i + 1}`, st?.reason);
+                    return { i, l, kind: 'update', ex, frozen, newId: ex.id };
+                });
+
+                for (const ex of toRemove) {
+                    if (!ex.lotId) continue;
+                    const st = states.get(ex.lotId);
+                    if (!st?.intact) throw conflict(`Línea ${ex.lineNo}: ${st?.reason ?? 'ya tuvo cambios de stock'}; no se puede quitar`);
+                }
+
+                // ───── Cálculo (manda el servidor) ─────
+                const { subC, discC, taxC, totalC, netUnitCosts } = this.calcTotals(input.lines);
+                const paidC = toCents(receipt.paidTotal);
+                if (totalC < paidC) {
+                    throw conflict(`El nuevo total (${fromCents(totalC)}) es menor a lo ya pagado (${fromCents(paidC)})`);
+                }
+
+                // Banderas por línea (solo líneas con inventario que no están congeladas)
+                const flags = new Map<number, { hasTax: boolean; priceIncludesTax: boolean; billableInSales: boolean; billableInRepairOrders: boolean }>();
+                for (const p of plan) {
+                    if (p.frozen || p.l.affectsInventory === false) continue;
+                    const product = productById.get(p.l.productId!)!;
+                    const ex = p.ex;
+                    const sales = docType.forcesBillableLot ? true : (p.l.billableInSales ?? ex?.billableInSales ?? product.billableInSales);
+                    const repair = p.l.billableInRepairOrders ?? ex?.billableInRepairOrders ?? (product.billableInRepairOrders && sales);
+                    if (repair && !sales) throw bad(`Línea ${p.i + 1}: facturable en órdenes exige facturable en ventas`);
+                    if (product.kind === ProductKind.DEVICE && product.trackingMode !== TrackingMode.SERIAL) {
+                        throw bad(`Línea ${p.i + 1}: un equipo debe ser serializado`);
+                    }
+                    flags.set(p.i, {
+                        hasTax: p.l.hasTax ?? ex?.hasTax ?? product.hasTax,
+                        priceIncludesTax: p.l.priceIncludesTax ?? ex?.priceIncludesTax ?? product.priceIncludesTax,
+                        billableInSales: sales,
+                        billableInRepairOrders: repair,
+                    });
+                }
+                const inboundLine = (p: Plan) => {
+                    const product = productById.get(p.l.productId!)!;
+                    const f = flags.get(p.i)!;
+                    return {
+                        lineRef: p.newId,
+                        productId: p.l.productId!,
+                        trackingMode: product.trackingMode,
+                        quantity: p.l.quantity,
+                        unitCost: netUnitCosts[p.i],
+                        salePrice: p.l.salePrice!,
+                        warrantyDays: p.l.warrantyDays!,
+                        ...f,
+                        serialUnits: p.l.units?.map((u) => u.serials),
+                    };
+                };
+
+                // ───── 1. Quitar líneas (y sus lotes, fotos y adjuntos) ─────
+                if (toRemove.length) {
+                    const rmIds = toRemove.map((r) => r.id);
+                    const atts = await em.find(ReceiptAttachment, { where: { receiptId, receiptLineId: In(rmIds) } });
+                    photoKeys.push(...atts.map((a) => a.fileKey));
+                    if (atts.length) await em.delete(ReceiptAttachment, { receiptId, receiptLineId: In(rmIds) });
+                    await this.stock.removeInboundLots(em, companyId, toRemove.map((r) => r.lotId).filter((x): x is string => !!x));
+                    await em.delete(ReceiptLine, { id: In(rmIds) });
+                }
+
+                // Libera los line_no para reordenar sin chocar con el índice único
+                await em.query('UPDATE receipt_lines SET line_no = line_no + 1000 WHERE receipt_id = $1', [receiptId]);
+
+                // ───── 2. Stock: editar lotes intactos y crear los nuevos ─────
+                for (const p of plan) {
+                    if (p.kind !== 'update' || p.frozen || !p.ex?.lotId) continue;
+                    await this.stock.updateInboundLot(em, {
+                        companyId, userId, branchId, lotId: p.ex.lotId,
+                        reference: { type: 'RECEIPT', id: receiptId },
+                        line: inboundLine(p),
+                    });
+                }
+                const newInventory = plan.filter((p) => p.kind === 'new' && p.l.affectsInventory !== false);
+                const lots = newInventory.length
+                    ? await this.stock.registerInbound(em, {
+                        companyId, userId, branchId,
+                        originType: LotOriginType.RECEIPT,
+                        reference: { type: 'RECEIPT', id: receiptId },
+                        lines: newInventory.map(inboundLine),
+                    })
+                    : [];
+                const lotByLine = new Map(lots.map((l) => [l.lineRef, l.lotId]));
+
+                // ───── 3. Códigos del proveedor ─────
+                const supplierCodeIds = await this.learnSupplierCodes(
+                    em, companyId, input.supplierId, userId, plan.map((p) => ({ line: p.l })),
+                );
+
+                // ───── 4. Filas de línea ─────
+                for (const p of plan) {
+                    const lineNo = p.i + 1;
+                    if (p.frozen) { await em.update(ReceiptLine, { id: p.newId }, { lineNo }); continue; }
+                    const l = p.l;
+                    const f = flags.get(p.i);
+                    const fields: any = {
+                        lineNo,
+                        affectsInventory: l.affectsInventory !== false,
+                        description: l.description ?? null,
+                        productId: l.productId ?? null,
+                        quantity: l.quantity,
+                        unitCost: l.unitCost.toFixed(6),
+                        discount: (l.discount ?? 0).toFixed(6),
+                        purchaseTaxCode: l.purchaseTaxCode ?? null,
+                        purchaseTaxRate: l.purchaseTaxRate?.toFixed(2) ?? null,
+                        salePrice: l.salePrice?.toFixed(2) ?? null,
+                        warrantyDays: l.warrantyDays ?? 0,
+                        hasTax: f?.hasTax ?? false,
+                        priceIncludesTax: f?.priceIncludesTax ?? false,
+                        billableInSales: f?.billableInSales ?? false,
+                        billableInRepairOrders: f?.billableInRepairOrders ?? false,
+                        supplierCode: l.supplierCode ?? null,
+                        supplierDescription: l.supplierDescription ?? null,
+                        supplierQuantity: l.supplierQuantity?.toFixed(6) ?? null,
+                        supplierProductCodeId: l.supplierCode ? supplierCodeIds.get(l.supplierCode) ?? null : null,
+                    };
+                    if (p.kind === 'new') {
+                        await em.insert(ReceiptLine, { ...fields, id: p.newId, receiptId, lotId: lotByLine.get(p.newId) });
+                    } else {
+                        await em.update(ReceiptLine, { id: p.newId }, fields);
+                    }
+                }
+
+                // ───── 5. Cabecera ─────
+                const before = {
+                    supplierId: receipt.supplierId, documentTypeId: receipt.documentTypeId,
+                    documentNumber: receipt.documentNumber ?? null, issueDate: receipt.issueDate, notes: receipt.notes ?? null,
+                    subtotal: receipt.subtotal, discountTotal: receipt.discountTotal, taxTotal: receipt.taxTotal,
+                    total: receipt.total, paymentStatus: receipt.paymentStatus, linesCount: existing.length,
+                };
+                const after = {
+                    supplierId: input.supplierId, documentTypeId: input.documentTypeId,
+                    documentNumber: input.documentNumber ?? null, issueDate: input.issueDate, notes: input.notes ?? null,
+                    subtotal: fromCents(subC), discountTotal: fromCents(discC), taxTotal: fromCents(taxC),
+                    total: fromCents(totalC), paymentStatus: derivePaymentStatus(paidC, totalC), linesCount: plan.length,
+                };
+                await em.update(Receipt, { id: receiptId }, {
+                    supplierId: after.supplierId,
+                    documentTypeId: after.documentTypeId,
+                    documentNumber: (after.documentNumber ?? null) as any,
+                    issueDate: after.issueDate,
+                    notes: (after.notes ?? null) as any,
+                    subtotal: after.subtotal, discountTotal: after.discountTotal,
+                    taxTotal: after.taxTotal, total: after.total,
+                    paymentStatus: after.paymentStatus,
+                });
+
+                // Precio de instalación (producto): las líneas congeladas no lo tocan
+                outboxIds = await this.installation.apply(
+                    em, companyId, userId,
+                    plan.map((p) => (p.frozen ? { ...p.l, installationPrice: undefined } : p.l)),
+                );
+
+                await this.audit.log(em, {
+                    companyId, entity: Receipt, entityId: receiptId, action: AuditAction.UPDATED, userId, before, after,
+                });
+
+                return this.summary(em, companyId, receiptId, false);
+            });
+
+            await Promise.all(photoKeys.map((k) => this.s3.deleteObject(k)));
+            void this.outbox.dispatchNow(outboxIds);
+            return result;
+        } catch (error: any) {
+            if (error?.code === '23505') {
+                const c = String(error.constraint ?? '');
+                if (c === 'uq_receipts_supplier_document') {
+                    throw conflict('Ya existe un ingreso con ese número de documento para este proveedor y tipo de documento');
+                }
+                throw conflict('Conflicto al guardar los cambios, intenta de nuevo');
+            }
+            throw error;
         }
     }
 }

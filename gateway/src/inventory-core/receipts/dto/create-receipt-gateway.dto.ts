@@ -19,8 +19,8 @@ import {
     ValidateIf,
     ValidateNested,
 } from 'class-validator';
-import { PrinterType } from '../../labels/dto/print-labels.dto';   // ajusta la ruta relativa
-// agrega IsEnum a los imports de class-validator
+import { PrinterType } from '../../labels/dto/print-labels.dto'; // ajusta la ruta relativa
+
 /** Un equipo físico. Un celular con dos IMEI lleva dos valores en serials. */
 export class ReceiptUnitGatewayDto {
     @IsArray({ message: 'Los seriales deben ser una lista' })
@@ -42,8 +42,8 @@ export class ReceiptLineGatewayDto {
     /** Costo unitario SIN impuesto, tal como viene en el documento. */
     @Type(() => Number)
     @IsNumber(
-        { maxDecimalPlaces: 4 },
-        { message: 'El costo debe ser numérico (hasta 4 decimales)' },
+        { maxDecimalPlaces: 6 },
+        { message: 'El costo debe ser numérico (hasta 6 decimales)' },
     )
     @Min(0)
     @Max(1000000)
@@ -52,7 +52,10 @@ export class ReceiptLineGatewayDto {
     /** Descuento TOTAL de la línea (no por unidad). */
     @IsOptional()
     @Type(() => Number)
-    @IsNumber({ maxDecimalPlaces: 2 })
+    @IsNumber(
+        { maxDecimalPlaces: 6 },
+        { message: 'El descuento debe ser numérico (hasta 6 decimales)' },
+    )
     @Min(0)
     discount?: number;
 
@@ -63,7 +66,7 @@ export class ReceiptLineGatewayDto {
 
     @IsOptional()
     @Type(() => Number)
-    @IsNumber({ maxDecimalPlaces: 2 })
+    @IsNumber({ maxDecimalPlaces: 4 })
     @Min(0)
     @Max(100)
     purchaseTaxRate?: number;
@@ -136,8 +139,8 @@ export class ReceiptLineGatewayDto {
     /** Cantidad según el documento del proveedor (unidades del proveedor). Sirve para aprender el factor. */
     @IsOptional()
     @Type(() => Number)
-    @IsNumber({ maxDecimalPlaces: 4 })
-    @Min(0.0001)
+    @IsNumber({ maxDecimalPlaces: 6 })
+    @Min(0.000001)
     @Max(1000000000)
     supplierQuantity?: number;
 
@@ -185,6 +188,7 @@ export class ReceiptInitialPaymentGatewayDto {
     @MaxLength(500)
     note?: string;
 }
+
 export class ReceiptLabelsGatewayDto {
     @IsEnum(PrinterType, { message: 'La impresora no es válida' })
     printer!: PrinterType;
@@ -196,6 +200,7 @@ export class ReceiptLabelsGatewayDto {
     @Type(() => ReceiptLabelItemGatewayDto)
     items!: ReceiptLabelItemGatewayDto[];
 }
+
 export class CreateReceiptGatewayDto {
     /** UUID generado por el front al abrir el formulario. Hace el guardado idempotente. */
     @IsUUID('4', { message: 'El identificador de solicitud no es válido' })
@@ -253,8 +258,6 @@ export class CreateReceiptGatewayDto {
     labels?: ReceiptLabelsGatewayDto;
 }
 
-
-
 export class ReceiptLabelItemGatewayDto {
     @Type(() => Number)
     @IsInt({ message: 'La línea de la etiqueta no es válida' })
@@ -268,4 +271,3 @@ export class ReceiptLabelItemGatewayDto {
     @Max(999, { message: 'La cantidad máxima de etiquetas es 999' })
     cant!: number;
 }
-
