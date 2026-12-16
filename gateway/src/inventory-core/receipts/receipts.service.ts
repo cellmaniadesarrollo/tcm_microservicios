@@ -42,7 +42,14 @@ export class ReceiptsService {
         return this.inventoryClient.send('get_receipt_detail', { receiptId, user });
     }
 
+    updateHeader(receiptId: string, dto: unknown, user: UserCtx) { return this.inventoryClient.send('update_receipt_header', { receiptId, dto, user }); }
 
+    addLine(receiptId: string, dto: unknown, user: UserCtx) { return this.inventoryClient.send('add_receipt_line', { receiptId, dto, user }); }
+    updateLine(receiptId: string, lineId: string, dto: unknown, user: UserCtx) { return this.inventoryClient.send('update_receipt_line', { receiptId, lineId, dto, user }); }
+    removeLine(receiptId: string, lineId: string, user: UserCtx) { return this.inventoryClient.send('remove_receipt_line', { receiptId, lineId, user }); }
+    addLinePhotos(receiptId: string, lineId: string, photos: unknown, user: UserCtx) { return this.inventoryClient.send('add_receipt_line_photos', { receiptId, lineId, photos, user }); }
+    removeLinePhoto(receiptId: string, lineId: string, attachmentId: string, user: UserCtx) { return this.inventoryClient.send('remove_receipt_line_photo', { receiptId, lineId, attachmentId, user }); }
 
-
+    addDocuments(receiptId: string, files: unknown, user: UserCtx) { return this.inventoryClient.send('add_receipt_documents', { receiptId, files, user }); }
+    removeDocument(receiptId: string, attachmentId: string, user: UserCtx) { return this.inventoryClient.send('remove_receipt_document', { receiptId, attachmentId, user }); }
 }

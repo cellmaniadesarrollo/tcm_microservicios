@@ -14,7 +14,7 @@ import { AttachmentKind } from '../enums/receipt.enums';
 @Index('idx_receipt_attachments_receipt', ['receiptId'])
 @Index('idx_receipt_attachments_line', ['receiptLineId'])
 // Un solo documento por ingreso (las fotos pueden ser varias)
-@Index('uq_receipt_attachments_document', ['receiptId'], { unique: true, where: `"kind" = 'DOCUMENT'` })
+@Index('idx_receipt_attachments_receipt_kind', ['receiptId', 'kind'])
 // El documento no tiene línea; la foto siempre la tiene
 @Check(
     'chk_receipt_attachments_line',

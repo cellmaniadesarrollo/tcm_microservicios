@@ -218,7 +218,7 @@ export class StockService {
                 originType,
                 originId: line.lineRef,
                 quantityReceived: line.quantity,
-                unitCost: Number(line.unitCost).toFixed(4),
+                unitCost: Number(line.unitCost).toFixed(6),
                 salePrice: Number(line.salePrice).toFixed(2),
                 warrantyDays: line.warrantyDays,
                 hasTax: line.hasTax,
@@ -243,53 +243,15 @@ export class StockService {
         );
 
         // 5. Unidades serializadas y movimientos
-        const movementType = input.movementType ?? MovementType.RECEIPT_IN;
-        const units: Array<Partial<StockUnit>> = [];
-        const movements: Array<Partial<StockMovement>> = [];
-        const unitSerials: Array<Partial<StockUnitSerial>> = [];
-
-        lines.forEach((line, i) => {
-            const lotId = created[i].lotId;
-            const unitCost = Number(line.unitCost).toFixed(4);
-            const base = {
-                companyId,
-                branchId,
-                productId: line.productId,
-                lotId,
-                type: movementType,
-                unitCost,
-                referenceType: input.reference?.type,
-                referenceId: input.reference?.id,
-                createdById: userId,
-            };
-
-            if (line.trackingMode === TrackingMode.SERIAL) {
-                for (const serials of unitsByLine.get(line.lineRef)!) {
-                    const unitId = randomUUID();
-                    units.push({
-                        id: unitId, companyId, productId: line.productId, lotId, branchId,
-                        serial: serials[0], status: UnitStatus.AVAILABLE,
-                    });
-                    serials.forEach((value, position) =>
-                        unitSerials.push({ unitId, position, companyId, productId: line.productId, value }),
-                    );
-                    movements.push({ ...base, unitId, quantity: 1 });
-                }
-            } else {
-                movements.push({ ...base, quantity: line.quantity });
-            }
-        });
-
-        try {
-            for (const part of chunk(units)) await em.insert(StockUnit, part);
-            for (const part of chunk(unitSerials)) await em.insert(StockUnitSerial, part);
-            for (const part of chunk(movements)) await em.insert(StockMovement, part);
-        } catch (error: any) {
-            // Respaldo del índice único por si otra transacción insertó el mismo serial a la vez
-            if (error.code === '23505' && String(error.constraint ?? '').includes('serial')) {
-                throw new RpcException(new ConflictException('Alguno de los seriales ya existe en el inventario'));
-            }
-            throw error;
+        const ctx = {
+            companyId,
+            userId,
+            branchId,
+            movementType: input.movementType ?? MovementType.RECEIPT_IN,
+            reference: input.reference,
+        };
+        for (let i = 0; i < lines.length; i++) {
+            await this.insertUnitsAndMovements(em, ctx, lines[i], created[i].lotId, unitsByLine.get(lines[i].lineRef));
         }
 
         // Un LOT_UPSERTED por lote, en la misma transacción. El poller del outbox lo despacha tras el commit.
@@ -948,5 +910,150 @@ export class StockService {
             items,
             nextCursor: hasMore && last ? `${new Date(last.ts).toISOString()}|${last.id}` : null,
         };
+    }
+
+    private async insertUnitsAndMovements(
+        em: EntityManager,
+        ctx: { companyId: string; userId: string; branchId: string; movementType: MovementType; reference?: { type: string; id: string } },
+        line: RegisterInboundInput['lines'][number],
+        lotId: string,
+        serialGroups?: string[][],
+    ) {
+        const { companyId, userId, branchId } = ctx;
+        const base = {
+            companyId, branchId, productId: line.productId, lotId,
+            type: ctx.movementType,
+            unitCost: Number(line.unitCost).toFixed(4),
+            referenceType: ctx.reference?.type,
+            referenceId: ctx.reference?.id,
+            createdById: userId,
+        };
+        const units: Array<Partial<StockUnit>> = [];
+        const unitSerials: Array<Partial<StockUnitSerial>> = [];
+        const movements: Array<Partial<StockMovement>> = [];
+
+        if (line.trackingMode === TrackingMode.SERIAL) {
+            for (const serials of serialGroups!) {
+                const unitId = randomUUID();
+                units.push({ id: unitId, companyId, productId: line.productId, lotId, branchId, serial: serials[0], status: UnitStatus.AVAILABLE });
+                serials.forEach((value, position) =>
+                    unitSerials.push({ unitId, position, companyId, productId: line.productId, value }));
+                movements.push({ ...base, unitId, quantity: 1 });
+            }
+        } else {
+            movements.push({ ...base, quantity: line.quantity });
+        }
+
+        try {
+            for (const part of chunk(units)) await em.insert(StockUnit, part);
+            for (const part of chunk(unitSerials)) await em.insert(StockUnitSerial, part);
+            for (const part of chunk(movements)) await em.insert(StockMovement, part);
+        } catch (error: any) {
+            if (error.code === '23505' && String(error.constraint ?? '').includes('serial')) {
+                throw new RpcException(new ConflictException('Alguno de los seriales ya existe en el inventario'));
+            }
+            throw error;
+        }
+    }
+    /**
+     * ¿Se puede editar o quitar el lote? Solo con tablas de stock.
+     * Con lock=true bloquea lotes y saldos hasta el commit: una venta concurrente espera.
+     */
+    async getLotEditStates(
+        em: EntityManager,
+        items: Array<{ lotId: string; quantity: number }>,
+        branchId: string,
+        lock = false,
+    ): Promise<Map<string, { intact: boolean; reason?: string }>> {
+        const out = new Map<string, { intact: boolean; reason?: string }>();
+        if (!items.length) return out;
+        const ids = items.map((i) => i.lotId);
+        const lockOpt = lock ? { lock: { mode: 'pessimistic_write' as const } } : {};
+
+        const lots = await em.find(Lot, { where: { id: In(ids) }, select: { id: true, quantityReceived: true }, order: { id: 'ASC' }, ...lockOpt });
+        const balances = await em.find(StockBalance, { where: { lotId: In(ids) }, order: { lotId: 'ASC', branchId: 'ASC' }, ...lockOpt });
+
+        const unitRows = await em.createQueryBuilder(StockUnit, 'u')
+            .select('u.lotId', 'lotId')
+            .addSelect('COUNT(*)', 'total')
+            .addSelect('COUNT(*) FILTER (WHERE u.status = :av)', 'available')
+            .where('u.lotId IN (:...ids)', { ids })
+            .setParameter('av', UnitStatus.AVAILABLE)
+            .groupBy('u.lotId')
+            .getRawMany<{ lotId: string; total: string; available: string }>();
+
+        const moveRows = await em.createQueryBuilder(StockMovement, 'm')
+            .select('m.lotId', 'lotId')
+            .addSelect('COUNT(*)', 'other')
+            .where('m.lotId IN (:...ids)', { ids })
+            .andWhere('m.type <> :t', { t: MovementType.RECEIPT_IN })
+            .groupBy('m.lotId')
+            .getRawMany<{ lotId: string; other: string }>();
+
+        const lotById = new Map(lots.map((l) => [l.id, l]));
+        const balByLot = new Map<string, StockBalance[]>();
+        for (const b of balances) balByLot.set(b.lotId, [...(balByLot.get(b.lotId) ?? []), b]);
+        const unitsByLot = new Map(unitRows.map((r) => [r.lotId, { total: Number(r.total), available: Number(r.available) }]));
+        const otherMoves = new Map(moveRows.map((r) => [r.lotId, Number(r.other)]));
+
+        for (const it of items) {
+            const fail = (reason: string) => out.set(it.lotId, { intact: false, reason });
+            const lot = lotById.get(it.lotId);
+            const bals = balByLot.get(it.lotId) ?? [];
+            const units = unitsByLot.get(it.lotId);
+
+            if (!lot) fail('El lote no existe');
+            else if (lot.quantityReceived !== it.quantity) fail('La cantidad del lote no coincide con la del ingreso');
+            else if (bals.some((b) => b.branchId !== branchId)) fail('El lote tiene saldo en otra sucursal');
+            else if (bals.length !== 1 || bals[0].onHand !== it.quantity || bals[0].reserved !== 0) fail('El stock de este lote ya tuvo cambios');
+            else if (units && (units.total !== it.quantity || units.available !== units.total)) fail('Hay equipos de este lote que ya no están disponibles');
+            else if ((otherMoves.get(it.lotId) ?? 0) > 0) fail('El lote tiene movimientos de stock posteriores al ingreso');
+            else out.set(it.lotId, { intact: true });
+        }
+        return out;
+    }
+
+    /** Edita un lote intacto EN EL SITIO: mismo id y mismo code (el QR sigue válido). */
+    async updateInboundLot(em: EntityManager, input: {
+        companyId: string; userId: string; branchId: string; lotId: string;
+        reference?: { type: string; id: string };
+        line: RegisterInboundInput['lines'][number];
+    }) {
+        const { companyId, userId, branchId, lotId, line } = input;
+        const unitsByLine = this.validateInboundLines([line]);
+
+        // Es intacto: su kardex solo tiene el ingreso inicial. Se reescribe.
+        await em.delete(StockMovement, { lotId });
+        await em.delete(StockUnit, { lotId });             // los seriales caen por cascada
+        await this.assertSerialsAreFree(em, companyId, [line], unitsByLine);
+
+        // SQL directo: quantity_received tiene update:false en la entidad
+        await em.query(
+            `UPDATE lots SET quantity_received = $1, unit_cost = $2, sale_price = $3, warranty_days = $4,
+                has_tax = $5, price_includes_tax = $6, billable_in_sales = $7, billable_in_repair_orders = $8
+         WHERE id = $9 AND company_id = $10`,
+            [line.quantity, Number(line.unitCost).toFixed(4), Number(line.salePrice).toFixed(2), line.warrantyDays,
+            line.hasTax, line.priceIncludesTax, line.billableInSales, line.billableInRepairOrders, lotId, companyId],
+        );
+        await em.update(StockBalance, { lotId, branchId }, { onHand: line.quantity, reserved: 0 });
+
+        await this.insertUnitsAndMovements(
+            em,
+            { companyId, userId, branchId, movementType: MovementType.RECEIPT_IN, reference: input.reference },
+            line, lotId, unitsByLine.get(line.lineRef),
+        );
+
+        const snaps = await buildLotSnapshots(em, [lotId]);
+        await this.outbox.enqueue(em, snaps.map((s) => ({
+            companyId: s.companyId, topic: LOT_TOPICS.UPSERTED, eventType: LOT_EVENTS.UPSERTED,
+            key: s.id, payload: s as unknown as Record<string, unknown>,
+        })));
+    }
+
+    /** Borra lotes intactos con todo lo que cuelga de ellos. El llamador ya verificó que son intactos. */
+    async removeInboundLots(em: EntityManager, companyId: string, lotIds: string[]) {
+        if (!lotIds.length) return;
+        await em.delete(StockMovement, { lotId: In(lotIds) });
+        await em.delete(Lot, { id: In(lotIds), companyId });   // saldos, unidades y seriales caen por cascada
     }
 }
