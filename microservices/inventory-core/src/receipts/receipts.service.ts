@@ -36,6 +36,7 @@ import { LabelsService } from '../labels/services/labels.service';
 import { OutboxService } from '../outbox/services/outbox.service';
 import { ReceiptInstallationPriceService } from './services/receipt-installation-price.service';
 import { ReceiptShopifyService } from './services/receipt-shopify.service';
+import { UserEmployeeCache } from '../users-employees-events/entities/user_employee_cache.entity';
 
 
 
@@ -1369,7 +1370,7 @@ export class ReceiptsService {
             .addSelect('dt.code', 'documentTypeCode')
             .addSelect('dt.name', 'documentTypeName')
             .addSelect(`(SELECT COUNT(*) FROM receipt_lines x WHERE x.receipt_id = "r"."id")`, 'linesCount')
-            // CAMBIO: unitsCount suma solo líneas con inventario
+            // unitsCount suma solo líneas con inventario
             .addSelect(
                 `(SELECT COALESCE(SUM(x.quantity), 0) FROM receipt_lines x WHERE x.receipt_id = "r"."id" AND x.affects_inventory)`,
                 'unitsCount',
@@ -1387,9 +1388,10 @@ export class ReceiptsService {
             .getRawMany();
 
         const receiptIds = rows.map((r) => r.id as string);
-        const [linesByReceipt, documentByReceipt] = await Promise.all([
+        const [linesByReceipt, documentByReceipt, usersById] = await Promise.all([
             this.loadListLines(receiptIds),
             this.loadListDocuments(receiptIds),
+            this.loadUsers(rows.map((r) => r.createdById), companyId),
         ]);
 
         const includeFilters = query.includeFilters === true || query.includeFilters === 'true';
@@ -1414,6 +1416,7 @@ export class ReceiptsService {
                 products: linesByReceipt.get(r.id) ?? [],
                 createdAt: r.createdAt,
                 createdById: r.createdById,
+                createdBy: usersById.get(r.createdById) ?? null,
                 verifiedAt: r.verifiedAt ?? null,
                 paymentStatus: r.paymentStatus,
                 paidTotal: r.paidTotal,
@@ -1423,7 +1426,6 @@ export class ReceiptsService {
             ...(includeFilters ? { filters: await this.buildListFilters(companyId) } : {}),
         };
     }
-
     private async buildListFilters(companyId: string) {
         // Incluye tipos inactivos: ingresos viejos pueden usarlos y deben poder filtrarse
         const documentTypes = await this.dataSource.manager.find(ReceiptDocumentType, {
@@ -2492,5 +2494,25 @@ export class ReceiptsService {
             }
             throw error;
         }
+    }
+
+    /** Nombres de los usuarios que registraron los ingresos (una sola consulta por página). */
+    private async loadUsers(userIds: Array<string | null | undefined>, companyId: string) {
+        const out = new Map<string, { id: string; name: string; username: string }>();
+        const ids = [...new Set(userIds.filter((x): x is string => !!x))];
+        if (!ids.length) return out;
+
+        const users = await this.dataSource.manager.find(UserEmployeeCache, {
+            where: { id: In(ids), company: { id: companyId } },
+            select: { id: true, username: true, first_name: true, last_name: true },
+        });
+        for (const u of users) {
+            out.set(u.id, {
+                id: u.id,
+                name: `${u.first_name} ${u.last_name}`.trim() || u.username,
+                username: u.username,
+            });
+        }
+        return out;
     }
 }
