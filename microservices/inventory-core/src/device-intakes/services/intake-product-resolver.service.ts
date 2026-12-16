@@ -1,10 +1,12 @@
 // device-intakes/services/intake-product-resolver.service.ts
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { Model } from '../../devices-replica/entities/model.entity';
 import { ProductImage } from '../../products/entities/product-image.entity';
+import { ProductSpec } from '../../products/entities/product-spec.entity';
 import { Product } from '../../products/entities/product.entity';
+import { SpecInput } from '../../products/helpers/product-spec.helpers';
 import { ProductImagesService } from '../../products/images/product-images.service';
 import { ProductsService } from '../../products/products.service';
 
@@ -32,7 +34,7 @@ export class IntakeProductResolver {
     ) { }
 
     /**
-     * Busca el producto (nombre + tipo + modelo + color + calidad). Si no existe, lo crea.
+     * Busca el producto (nombre + tipo + modelo + color + calidad + especificaciones). Si no existe, lo crea.
      * Con `attachModelImage` (equipo completo) le pone la foto del modelo si aún no tiene ninguna.
      * La foto es "best effort": si falla la descarga, el ingreso sigue sin ella.
      */
@@ -40,11 +42,14 @@ export class IntakeProductResolver {
         companyId: string, userId: string,
         p: {
             productNameId: string; productTypeId: string; modelId: number;
-            colorId?: string; qualityId?: string; usageIds: string[]; basePrice: number;
+            colorId?: string; qualityId?: string; conditionId?: string; usageIds: string[]; basePrice: number;
+            specs?: SpecInput[];
             attachModelImage?: boolean;
         },
     ): Promise<string> {
-        const found = await this.dataSource.manager.findOne(Product, {
+        const specs = p.specs ?? [];
+
+        const candidates = await this.dataSource.manager.find(Product, {
             where: {
                 companyId,
                 productNameId: p.productNameId,
@@ -53,12 +58,35 @@ export class IntakeProductResolver {
                 compatibleModels: { modelId: p.modelId },
                 ...(p.colorId ? { colorId: p.colorId } : {}),
                 ...(p.qualityId ? { qualityId: p.qualityId } : {}),
+                ...(p.conditionId ? { conditionId: p.conditionId } : {}),
             },
             select: { id: true },
         });
-        if (found) {
-            if (p.attachModelImage) await this.attachModelImageIfMissing(found.id, p.modelId, companyId, userId);
-            return found.id;
+
+        // Si se piden especificaciones, el producto debe tener ese mismo valor en cada una
+        let foundId: string | undefined;
+        if (!specs.length) {
+            foundId = candidates[0]?.id;
+        } else if (candidates.length) {
+            const rows = await this.dataSource.manager.find(ProductSpec, {
+                where: {
+                    productId: In(candidates.map((c) => c.id)),
+                    specDefinitionId: In(specs.map((s) => s.specDefinitionId)),
+                },
+            });
+            const byProduct = new Map<string, Map<string, string | null>>();
+            for (const r of rows) {
+                if (!byProduct.has(r.productId)) byProduct.set(r.productId, new Map());
+                byProduct.get(r.productId)!.set(r.specDefinitionId, r.value);
+            }
+            foundId = candidates.find((c) =>
+                specs.every((s) => byProduct.get(c.id)?.get(s.specDefinitionId) === s.value),
+            )?.id;
+        }
+
+        if (foundId) {
+            if (p.attachModelImage) await this.attachModelImageIfMissing(foundId, p.modelId, companyId, userId);
+            return foundId;
         }
 
         const created = await this.products.create(
@@ -67,9 +95,11 @@ export class IntakeProductResolver {
                 productTypeId: p.productTypeId,
                 colorId: p.colorId,
                 qualityId: p.qualityId,
+                conditionId: p.conditionId,
                 modelIds: [p.modelId],
                 usageIds: p.usageIds,
                 basePrice: p.basePrice,
+                specs,
             },
             companyId,
             userId,

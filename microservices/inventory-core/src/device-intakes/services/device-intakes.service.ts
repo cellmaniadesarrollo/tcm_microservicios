@@ -19,6 +19,7 @@ import { ComponentCondition, ImeiStatus, IntakeMode } from '../enums/device-inta
 import { DeviceIntakeStockService } from './device-intake-stock.service';
 import { IntakeProductResolver } from './intake-product-resolver.service';
 import { IntakeSupplierService } from './intake-supplier.service';
+import { normalizeSpecs } from '../../products/helpers/product-spec.helpers';
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const conflict = (m: string) => new RpcException(new ConflictException(m));
@@ -145,7 +146,9 @@ export class DeviceIntakesService {
                 productTypeId: dto.deviceProductTypeId!,
                 colorId: dto.deviceColorId,
                 qualityId: dto.deviceQualityId,
+                conditionId: dto.deviceConditionId,
                 basePrice: dto.totalValue!,
+                specs: normalizeSpecs(dto.deviceSpecs).filter((s) => s.value !== null),
             }]
             : stockable.map((p) => ({
                 productNameId: p.cat.productNameId,
