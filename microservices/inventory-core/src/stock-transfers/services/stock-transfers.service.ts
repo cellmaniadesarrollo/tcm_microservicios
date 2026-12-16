@@ -384,6 +384,7 @@ export class StockTransfersService {
             : [];
         const branchName = await this.branchNames(em, rows.flatMap((r) => [r.originBranchId, r.destinationBranchId]));
         const userName = await this.userNames(em, rows.flatMap((r) => [r.createdById, r.receivedById]));
+        const products = await this.productsByTransfer(em, companyId, lines);
 
         const items = rows.map((t) => {
             const own = lines.filter((l) => l.transferId === t.id);
@@ -403,6 +404,7 @@ export class StockTransfersService {
                 lineCount: own.length,
                 totalQuantity: own.reduce((s, l) => s + l.quantity, 0),
                 issueCount: own.filter((l) => l.receptionStatus === ReceptionStatus.WITH_ISSUE).length,
+                products: products.get(t.id) ?? [],
                 ...this.receiveState(t, branchId),
             };
         });
@@ -471,6 +473,88 @@ export class StockTransfersService {
             select: { id: true, first_name: true, last_name: true },
         });
         return new Map(rows.map((u) => [u.id, `${u.first_name} ${u.last_name}`.trim()] as [string, string]));
+    }
+
+    /** Productos de cada transferencia, con la primera foto de envío de cada producto (si hay). */
+    private async productsByTransfer(em: EntityManager, companyId: string, lines: StockTransferLine[]) {
+        type Item = {
+            productId: string;
+            sku: string | null;
+            name: string | null;
+            models: string[];
+            quantity: number;
+            photo: { id: string; url: string } | null;
+        };
+
+        const result = new Map<string, Item[]>();
+        if (!lines.length) return result;
+
+        const [products, attachments] = await Promise.all([
+            em.find(Product, {
+                where: { id: In([...new Set(lines.map((l) => l.productId))]), companyId },
+                relations: { productName: true, compatibleModels: { model: true } },
+                select: {
+                    id: true,
+                    sku: true,
+                    productName: { id: true, name: true },
+                    compatibleModels: {
+                        productId: true,
+                        modelId: true,
+                        model: { models_id: true, models_name: true },
+                    },
+                },
+            }),
+            em.find(StockTransferAttachment, {
+                where: {
+                    companyId,
+                    transferId: In([...new Set(lines.map((l) => l.transferId))]),
+                    stage: TransferPhotoStage.SEND,
+                },
+                select: { id: true, lineId: true, fileKey: true, sortOrder: true },
+                order: { sortOrder: 'ASC', id: 'ASC' },
+            }),
+        ]);
+
+        const productById = new Map(products.map((p) => [p.id, p]));
+
+        const photoByLine = new Map<string, { id: string; fileKey: string }>();
+        for (const a of attachments) {
+            if (a.lineId && !photoByLine.has(a.lineId)) photoByLine.set(a.lineId, a);
+        }
+
+        // Agrupa por transferencia + producto: varios lotes del mismo producto suman
+        const grouped = new Map<string, Map<string, { quantity: number; photo?: { id: string; fileKey: string } }>>();
+        for (const l of [...lines].sort((a, b) => a.lineNo - b.lineNo)) {
+            let byProduct = grouped.get(l.transferId);
+            if (!byProduct) grouped.set(l.transferId, (byProduct = new Map()));
+
+            let entry = byProduct.get(l.productId);
+            if (!entry) byProduct.set(l.productId, (entry = { quantity: 0 }));
+
+            entry.quantity += l.quantity;
+            entry.photo ??= photoByLine.get(l.id);
+        }
+
+        await Promise.all([...grouped].map(async ([transferId, byProduct]) => {
+            const items = await Promise.all([...byProduct].map(async ([productId, entry]): Promise<Item> => {
+                const p = productById.get(productId);
+                return {
+                    productId,
+                    sku: p?.sku ?? null,
+                    name: p?.productName?.name ?? null,
+                    models: (p?.compatibleModels ?? [])
+                        .flatMap((pm) => (pm.model ? [pm.model.models_name] : []))
+                        .sort((a, b) => a.localeCompare(b, 'es')),
+                    quantity: entry.quantity,
+                    photo: entry.photo
+                        ? { id: entry.photo.id, url: await this.s3.getPresignedUrl(entry.photo.fileKey) }
+                        : null,
+                };
+            }));
+            result.set(transferId, items);
+        }));
+
+        return result;
     }
 
     private normalizeReceipt(dto: any) {
