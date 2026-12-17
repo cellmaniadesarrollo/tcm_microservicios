@@ -29,7 +29,8 @@ import { StockUnit } from '../stock/entities/stock-unit.entity';
 import { OutboxService } from '../outbox/services/outbox.service';
 import { INVENTORY_CORE_ORIGIN, SPARE_EVENTS, SPARE_TOPICS } from '../outbox/constants/outbox-topics';
 import { SpareCancellationsService } from '../spare-cancellations/services/spare-cancellations.service';
-
+import { StockVoucherReview } from './entities/stock-voucher-review.entity';
+import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
 
 // Filtros fijos del selector de lotes. Para sumar otros, agrégalos aquí.
 
@@ -90,6 +91,7 @@ interface VoucherInput {
     originVoucherId?: string; // retornos
     note?: string;
     lines: VoucherLineInput[];
+    needsReview?: boolean;
 }
 
 interface Ctx { companyId: string; userId: string }
@@ -310,6 +312,10 @@ export class StockVouchersService {
         await em.insert(StockVoucherLine, lineRows);
 
         await this.insertLineUnits(em, input.lines.map((l, i) => ({ lineId: lineIds[i], unitIds: l.unitIds })));
+
+        if (order && input.needsReview) {
+            await em.insert(StockVoucherReview, { voucherId, companyId, status: 'PENDING' });
+        }
 
         // Salida vinculada a una orden: se encola un SPARE_ASSIGNED por línea (misma transacción)
         if (!order) return [];
@@ -569,6 +575,7 @@ export class StockVouchersService {
             .innerJoin(StockMovementReason, 'r', 'r.id = v.reason_id')
             .leftJoin(UserEmployeeCache, 'e', 'e.id = v.employee_id')
             .leftJoin(OrderReplica, 'o', 'o.id = v.order_id AND o.company_id = v.company_id::text')
+            .leftJoin(StockVoucherReview, 'rv', 'rv.voucher_id = v.id')
             .where('v.company_id = :companyId', { companyId });
 
         if (query.direction) {
@@ -589,6 +596,14 @@ export class StockVouchersService {
         if (query.to) {
             if (!DATE_RE.test(String(query.to))) throw bad('La fecha "hasta" debe ser AAAA-MM-DD');
             qb.andWhere(`(v.created_at AT TIME ZONE 'America/Guayaquil')::date <= :to`, { to: query.to });
+        }
+        if (query.reviewStatus) {
+            if (!['PENDING', 'ACCEPTED', 'REJECTED'].includes(query.reviewStatus)) throw bad('El estado de revisión no es válido');
+            qb.andWhere('rv.status = :reviewStatus', { reviewStatus: query.reviewStatus });
+        }
+
+        if (query.autoUnseen === true || query.autoUnseen === 'true') {
+            qb.andWhere('rv.auto_accepted = true AND rv.auto_seen = false');
         }
 
         const search = String(query.search ?? '').trim();
@@ -640,6 +655,13 @@ export class StockVouchersService {
             )
             .addSelect('(SELECT COUNT(*)::int FROM stock_vouchers rv WHERE rv.origin_voucher_id = v.id)', 'returnCount')
             .addSelect('(SELECT COUNT(*)::int FROM stock_voucher_attachments a WHERE a.voucher_id = v.id)', 'photoCount')
+            .leftJoin(UserEmployeeCache, 'rb', 'rb.id = rv.reviewed_by_id')
+            .addSelect('rv.status', 'reviewStatus')
+            .addSelect('rv.reviewed_at', 'reviewedAt')
+            .addSelect('rv.reviewed_by_id', 'reviewedById')
+            .addSelect(`(rb.first_name || ' ' || rb.last_name)`, 'reviewedByName')
+            .addSelect('rv.note', 'reviewNote')
+            .addSelect('rv.auto_accepted', 'autoAccepted')
             .orderBy(sortCol, dir)
             .addOrderBy('v.id', 'ASC')
             .offset((page - 1) * limit)
@@ -702,6 +724,15 @@ export class StockVouchersService {
                 canReturn,
                 returnBlock,
                 createdAt: r.createdAt as Date,
+                review: r.reviewStatus
+                    ? {
+                        status: r.reviewStatus as string,
+                        autoAccepted: !!r.autoAccepted,
+                        reviewedBy: r.reviewedById ? { id: r.reviewedById as string, name: (r.reviewedByName as string) ?? null } : null,
+                        reviewedAt: (r.reviewedAt as Date) ?? null,
+                        note: (r.reviewNote as string) ?? null,
+                    }
+                    : null,
             };
         });
 
@@ -764,6 +795,32 @@ export class StockVouchersService {
         });
         const nameById = new Map(users.map((u) => [u.id, `${u.first_name} ${u.last_name}`.trim()] as [string, string]));
 
+        const reviewRow = await em.findOne(StockVoucherReview, { where: { voucherId: id, companyId } });
+        let reviewerName: string | null = null;
+        if (reviewRow?.reviewedById) {
+            const rb = await em.findOne(UserEmployeeCache, {
+                where: { id: reviewRow.reviewedById },
+                select: { id: true, first_name: true, last_name: true },
+            });
+            reviewerName = rb ? `${rb.first_name} ${rb.last_name}`.trim() : null;
+        }
+
+        const reviewPhotoRows = reviewRow
+            ? await em.find(StockVoucherReviewAttachment, {
+                where: { voucherId: id, companyId },
+                order: { sortOrder: 'ASC' },
+            })
+            : [];
+        const reviewPhotos = await Promise.all(
+            reviewPhotoRows.map(async (a) => ({
+                id: a.id,
+                originalName: a.originalName,
+                mimeType: a.mimeType,
+                sizeBytes: a.sizeBytes,
+                url: await this.s3.getPresignedUrl(a.fileKey),
+            })),
+        );
+
         // Vales relacionados
         const [returns, originVoucher] = await Promise.all([
             voucher.direction === VoucherDirection.OUT
@@ -814,6 +871,17 @@ export class StockVouchersService {
             originVoucher: originVoucher ? { id: originVoucher.id, code: originVoucher.code } : null,
             returns: returns.map((r) => ({ id: r.id, code: r.code, createdAt: r.createdAt })),
             note: voucher.note ?? null,
+            review: reviewRow
+                ? {
+                    status: reviewRow.status,
+                    autoAccepted: reviewRow.autoAccepted,
+                    reviewedBy: reviewRow.reviewedById ? { id: reviewRow.reviewedById, name: reviewerName } : null,
+                    reviewedAt: reviewRow.reviewedAt,
+                    note: reviewRow.note,
+                    returnVoucherId: reviewRow.returnVoucherId,
+                    photos: reviewPhotos,
+                }
+                : null,
             createdAt: voucher.createdAt,
             ...returnState,
             lines: lines.map((l) => {
@@ -1202,6 +1270,7 @@ export class StockVouchersService {
             originVoucherId: dto.originVoucherId ? asUuid(dto.originVoucherId, 'El vale de origen') : undefined,
             note: note || undefined,
             lines,
+            needsReview: dto.needsReview === true ? true : undefined,
         };
     }
 
@@ -1252,6 +1321,128 @@ export class StockVouchersService {
         );
 
         return this.outbox.enqueue(em, [...events, ...closing]);
+    }
+
+    async review(
+        id: string,
+        dto: any,
+        companyId: string,
+        userId: string,
+        files: StockVoucherFilesPayload = {},
+    ) {
+        const voucherId = asUuid(id, 'El vale');
+        const decision = dto?.decision;
+        if (decision !== 'ACCEPT' && decision !== 'REJECT') throw bad('La decisión no es válida');
+        const note = typeof dto?.note === 'string' ? dto.note.trim() : '';
+        if (note.length > MAX_NOTE) throw bad(`La nota no puede superar ${MAX_NOTE} caracteres`);
+        if (decision === 'REJECT' && !note) throw bad('Indica el motivo del rechazo');
+
+        const em = this.dataSource.manager;
+        const review = await em.findOne(StockVoucherReview, { where: { voucherId, companyId } });
+        if (!review) throw notFound('El vale no tiene revisión');
+        if (review.status !== 'PENDING') throw conflict('El vale ya fue revisado');
+
+        // Fotos opcionales a S3 (lineCount = 1 → solo campo photos_0)
+        const photos = await this.uploadPhotos(companyId, `${voucherId}/review`, files, 1);
+        const cleanup = () => Promise.all(photos.map((p) => this.s3.deleteObject(p.key)));
+
+        try {
+            let returnVoucherId: string | null = null;
+
+            if (decision === 'REJECT') {
+                const reason = await em.findOne(StockMovementReason, {
+                    where: { companyId, code: 'NO_REQUERIDO', status: true },
+                });
+                if (!reason) throw bad('Falta el motivo NO_REQUERIDO');
+
+                const lines = await em.find(StockVoucherLine, { where: { voucherId } });
+                const lineIds = lines.map((l) => l.id);
+                const progress = await this.returnProgress(em, lineIds);
+                const lineUnits = lineIds.length
+                    ? await em.find(StockVoucherLineUnit, { where: { lineId: In(lineIds) } })
+                    : [];
+
+                const retLines = lines
+                    .map((l) => {
+                        const pending = l.quantity - (progress.qty.get(l.id) ?? 0);
+                        const returned = progress.units.get(l.id) ?? new Set<string>();
+                        const unitIds = lineUnits
+                            .filter((u) => u.lineId === l.id && !returned.has(u.unitId))
+                            .map((u) => u.unitId);
+                        return { originLineId: l.id, quantity: pending, unitIds };
+                    })
+                    .filter((l) => l.quantity > 0);
+
+                if (retLines.length) {
+                    const ret = await this.create(
+                        {
+                            clientRequestId: this.reviewRequestId(voucherId), // determinista: un reintento no duplica
+                            reasonId: reason.id,
+                            originVoucherId: voucherId,
+                            note,
+                            lines: retLines,
+                        },
+                        companyId,
+                        userId,
+                    );
+                    returnVoucherId = ret.id;
+                }
+            }
+
+            const upd = await em.update(StockVoucherReview, { voucherId, status: 'PENDING' }, {
+                status: decision === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED',
+                reviewedById: userId,
+                reviewedAt: new Date(),
+                note: note || null,
+                returnVoucherId,
+            });
+            if (!upd.affected) throw conflict('El vale ya fue revisado');
+
+            if (photos.length) {
+                await em.insert(
+                    StockVoucherReviewAttachment,
+                    photos.map((p, i) => ({
+                        voucherId,
+                        companyId,
+                        fileKey: p.key,
+                        originalName: p.originalName,
+                        mimeType: p.mimeType,
+                        sizeBytes: p.size,
+                        sortOrder: i,
+                        createdById: userId,
+                    })),
+                );
+            }
+
+            return { voucherId, status: decision === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED', returnVoucherId };
+        } catch (e) {
+            await cleanup(); // sin huérfanos en S3
+            throw e;
+        }
+    }
+
+    /** Marca como vistas las autoaceptaciones. Idempotente; solo toca las de esta empresa. */
+    async markAutoSeen(companyId: string, ids: string[]) {
+        const valid = (Array.isArray(ids) ? ids : []).slice(0, 100).map((i) => asUuid(i, 'El vale'));
+        if (!valid.length) return { updated: 0 };
+
+        const res = await this.dataSource
+            .createQueryBuilder()
+            .update(StockVoucherReview)
+            .set({ autoSeen: true })
+            .where('company_id = :companyId', { companyId })
+            .andWhere('auto_accepted = true')
+            .andWhere('voucher_id IN (:...valid)', { valid })
+            .execute();
+
+        return { updated: res.affected ?? 0 };
+    }
+
+    /** uuid v4 determinista derivado del vale: un rechazo = un clientRequestId */
+    private reviewRequestId(voucherId: string): string {
+        const h = createHash('sha256').update(`stock_voucher_review_reject:${voucherId}`).digest('hex');
+        const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
     }
 
 
