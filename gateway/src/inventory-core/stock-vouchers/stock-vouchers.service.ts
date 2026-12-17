@@ -3,6 +3,7 @@ import { InventoryCoreServiceClient } from '../../common/microservices/inventory
 import { CreateStockVoucherGatewayDto } from './dto/create-stock-voucher-gateway.dto';
 import { ListStockVouchersQueryDto } from './dto/list-stock-vouchers-query.dto';
 import { StockVoucherFilesPayload } from './helpers/stock-voucher-attachments.helper';
+import { ReviewStockVoucherGatewayDto } from './dto/review-stock-voucher-gateway.dto';
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
 
@@ -26,6 +27,10 @@ export class StockVouchersService {
         return this.inventoryClient.send('get_stock_voucher_detail', { id, user });
     }
 
+    async review(id: string, dto: ReviewStockVoucherGatewayDto, files: StockVoucherFilesPayload, user: UserCtx) {
+        return this.inventoryClient.send('review_stock_voucher', { id, dto, files, user });
+    }
+
     async getOrderSummary(orderId: number, user: UserCtx) {
         return this.inventoryClient.send('get_order_stock_summary', { orderId, user });
     }
@@ -36,5 +41,9 @@ export class StockVouchersService {
 
     async listLotUnits(lotId: string, user: UserCtx) {
         return this.inventoryClient.send('list_stock_voucher_lot_units', { lotId, user });
+    }
+
+    async markAutoSeen(ids: string[], user: UserCtx) {
+        return this.inventoryClient.send('mark_stock_voucher_auto_seen', { ids, user });
     }
 }

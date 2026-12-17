@@ -60,4 +60,14 @@ export class ListStockVouchersQueryDto {
     @Transform(({ value }) => value === true || value === 'true')
     @IsBoolean()
     includeFilters?: boolean;
+
+    @IsOptional()
+    @IsIn(['PENDING', 'ACCEPTED', 'REJECTED'], { message: 'El estado de revisión no es válido' })
+    reviewStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+    /** Solo revisiones autoaceptadas que el encargado aún no ha visto. */
+    @IsOptional()
+    @Transform(({ value }) => value === true || value === 'true')
+    @IsBoolean()
+    autoUnseen?: boolean;
 }
