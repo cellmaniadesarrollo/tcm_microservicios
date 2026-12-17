@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
-import { DataSource, EntityManager, In, MoreThan } from 'typeorm';
+import { DataSource, EntityManager, In, MoreThan, Not, IsNull } from 'typeorm';
 import { ProductType } from '../product-catalogs/entities/product-type.entity';
 import { ProductName } from '../product-catalogs/entities/product-name.entity';
 import { Color } from '../product-catalogs/entities/color.entity';
@@ -35,6 +35,8 @@ import { SpecDefinition } from '../product-catalogs/entities/spec-definition.ent
 import { ProductSpec } from './entities/product-spec.entity';
 import { Condition } from '../product-catalogs/entities/condition.entity';
 import { DEFAULT_CONDITION_CODE } from './constants/product.constants';
+import { buildIdentityKey } from './helpers/product-identity.helper';
+
 
 // Compatibilidad: otros módulos pueden seguir importando estos tipos desde products.service
 export * from './types/product-list.types';
@@ -177,6 +179,26 @@ export class ProductsService {
                     );
                 }
 
+                // 6c. Identidad única por empresa
+                const identityKey = buildIdentityKey({
+                    productNameId: productName.id,
+                    productTypeId: type.id,
+                    colorId: dto.colorId ?? null,
+                    qualityId: dto.qualityId ?? null,
+                    conditionId: condition.id,
+                    modelIds,
+                    specs,
+                });
+                const duplicate = await em.findOne(Product, {
+                    where: { companyId, identityKey, status: true },
+                    select: { id: true, sku: true },
+                });
+                if (duplicate) {
+                    throw new RpcException(
+                        new ConflictException(`Ya existe un producto igual (${duplicate.sku})`),
+                    );
+                }
+
                 // 7. Correlativo por empresa y SKU
                 const row = await em
                     .createQueryBuilder(Product, 'p')
@@ -206,6 +228,7 @@ export class ProductsService {
                             colorId: dto.colorId,
                             qualityId: dto.qualityId,
                             conditionId: condition.id,
+                            identityKey, // ← identidad única
                             minStock: dto.minStock ?? 0,
                             installationPrice,
                             // Valores por defecto para nuevos lotes
@@ -241,6 +264,11 @@ export class ProductsService {
                 } catch (error: any) {
                     if (error.code === '23505') {
                         const detail = String(error.constraint ?? error.detail ?? '');
+                        if (detail.includes('identity')) {
+                            throw new RpcException(
+                                new ConflictException('Ya existe un producto con esas mismas características'),
+                            );
+                        }
                         if (detail.includes('upc')) {
                             throw new RpcException(
                                 new ConflictException('Ya existe un producto con ese código de barras (UPC)'),
@@ -469,6 +497,45 @@ export class ProductsService {
                 before.specs = Object.fromEntries(curMap);
                 after.specs = Object.fromEntries(nextMap);
             }
+
+            // ── Identidad única (se recalcula si cambió algo que la compone) ──
+            const identityTouched =
+                dto.productNameId !== undefined || dto.colorId !== undefined ||
+                dto.qualityId !== undefined || dto.conditionId !== undefined ||
+                dto.modelIds !== undefined || dto.specs !== undefined;
+
+            if (identityTouched) {
+                // Mismo lock que create: serializa contra altas y otras ediciones de la empresa
+                await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`products_code:${companyId}`]);
+
+                const pick = (k: string) => (k in patch ? patch[k] : (product as any)[k]);
+                const models = await em.find(ProductModel, { where: { productId: id } });
+                const specRows = await em.find(ProductSpec, { where: { productId: id } });
+
+                const identityKey = buildIdentityKey({
+                    productNameId: pick('productNameId'),
+                    productTypeId: product.productTypeId,
+                    colorId: pick('colorId'),
+                    qualityId: pick('qualityId'),
+                    conditionId: pick('conditionId'),
+                    modelIds: models.map((m) => m.modelId),
+                    specs: specRows.map((s) => ({ specDefinitionId: s.specDefinitionId, value: s.value })),
+                });
+
+                if (identityKey !== product.identityKey) {
+                    const duplicate = await em.findOne(Product, {
+                        where: { companyId, identityKey, status: true, id: Not(id) },
+                        select: { id: true, sku: true },
+                    });
+                    if (duplicate) {
+                        throw new RpcException(
+                            new ConflictException(`Ya existe un producto igual (${duplicate.sku})`),
+                        );
+                    }
+                    patch.identityKey = identityKey; // sin set(): no va a auditoría
+                }
+            }
+
             // Hubo cambio real (columnas o relaciones): se fija la fecha desde JS, después de tomar el lock
             const changed = relationsChanged || Object.keys(patch).length > 0;
             if (changed) patch.updatedAt = new Date();
@@ -480,9 +547,12 @@ export class ProductsService {
                 }
             } catch (error: any) {
                 if (error.code === '23505') {
-                    throw new RpcException(
-                        new ConflictException('Ya existe un producto con ese código de barras (UPC)'),
-                    );
+                    const detail = String(error.constraint ?? error.detail ?? '');
+                    throw new RpcException(new ConflictException(
+                        detail.includes('identity')
+                            ? 'Ya existe un producto con esas mismas características'
+                            : 'Ya existe un producto con ese código de barras (UPC)',
+                    ));
                 }
                 throw error;
             }
@@ -500,6 +570,7 @@ export class ProductsService {
         void this.outbox.dispatchNow(outboxIds);
         return result;
     }
+
     // ───────────────────────── Desactivar / reactivar ─────────────────────────
 
     async remove(id: string, companyId: string, userId: string) {
@@ -558,7 +629,16 @@ export class ProductsService {
                 throw new RpcException(new ConflictException('El producto ya está activo'));
             }
 
-            await em.update(Product, { id, companyId }, { status: true, updatedAt: new Date() });
+            try {
+                await em.update(Product, { id, companyId }, { status: true, updatedAt: new Date() });
+            } catch (error: any) {
+                if (error.code === '23505') {
+                    throw new RpcException(
+                        new ConflictException('Ya existe un producto activo igual; no se puede reactivar'),
+                    );
+                }
+                throw error;
+            }
 
             // Se usa UPDATED para no depender de un valor nuevo en el enum de auditoría.
             // Si prefieres, agrega AuditAction.RESTORED y cámbialo aquí.
@@ -664,5 +744,55 @@ export class ProductsService {
             items,
             nextCursor: hasMore && last ? `${new Date(last.ts).toISOString()}|${last.id}` : null,
         };
+    }
+
+    // ───────────────────────── Backfill identity keys ─────────────────────────
+
+    /**
+     * Rellena identity_key de productos existentes (una sola vez).
+     * Llamar desde un script, endpoint temporal o onApplicationBootstrap.
+     */
+    async backfillIdentityKeys(batch = 200) {
+        let done = 0;
+        const failed: string[] = [];
+
+        for (; ;) {
+            const rows = await this.dataSource.getRepository(Product).find({
+                where: { identityKey: IsNull() },
+                relations: { compatibleModels: true, specs: true },
+                take: batch,
+            });
+            if (!rows.length) break;
+
+            let progressed = 0;
+            for (const p of rows) {
+                if (!p.conditionId) {
+                    failed.push(`${p.sku}: sin condición`);
+                    continue;
+                }
+                const identityKey = buildIdentityKey({
+                    productNameId: p.productNameId,
+                    productTypeId: p.productTypeId,
+                    colorId: p.colorId ?? null,
+                    qualityId: p.qualityId ?? null,
+                    conditionId: p.conditionId,
+                    modelIds: p.compatibleModels.map((m) => m.modelId),
+                    specs: p.specs.map((s) => ({ specDefinitionId: s.specDefinitionId, value: s.value })),
+                });
+                try {
+                    // update directo: no toca updated_at ni dispara outbox
+                    await this.dataSource.getRepository(Product).update({ id: p.id }, { identityKey });
+                    progressed++;
+                    done++;
+                } catch (e: any) {
+                    failed.push(
+                        `${p.sku}: ${e.code === '23505' ? 'duplicado activo' : e.message}`,
+                    );
+                }
+            }
+            if (!progressed) break; // evita bucle infinito si solo quedan fallidos
+        }
+
+        return { done, failed };
     }
 }
