@@ -12,6 +12,7 @@ export interface SendWelcomeInput {
   phone?: string | null;
   firstName?: string | null;
   source: { type: ReferralProfileSource; id?: string | null };
+  email?: string | null;
 }
 
 @Injectable()
@@ -63,6 +64,7 @@ export class ReferralWelcomeService {
         token: profile.publicToken,    // 👈 solo para el botón URL
         shareLink: link,
         phone,
+        email: p.email ?? null, 
         firstName: p.firstName ?? null,
       },
       p.customerId,
