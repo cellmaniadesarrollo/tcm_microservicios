@@ -130,7 +130,7 @@ export class DeviceIntakesService {
             }
         } else {
             if (!good.length) throw bad('Marca al menos un componente en buen estado');
-            if (stockable.some((p) => p.c.value <= 0)) throw bad('Cada parte buena necesita valor');
+            if (stockable.some((p) => p.c.value < 0)) throw bad('Cada parte buena necesita un valor mayor o igual a 0');
         }
 
         const enteredCents = dto.mode === IntakeMode.FULL
