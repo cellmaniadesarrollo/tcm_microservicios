@@ -23,15 +23,15 @@ export enum SpareCancellationStatus {
 export class SpareCancellationRequest {
 
     @PrimaryGeneratedColumn()
-    id: number;
+    id!: number;
 
     @Column({ type: 'uuid', unique: true })
-    request_id: string;
+    request_id!: string;
 
     // Referencia NATURAL al movimiento en Mongo (fuente de verdad).
     // Esta es la que se usa para correlacionar la respuesta de Kafka.
     @Column({ type: 'varchar' })
-    movement_id: string;
+    movement_id!: string;
 
     // Referencia al _id de Mongo del documento orderFindingSpare al momento
     // de solicitar la cancelación. Es SOLO trazabilidad/join de conveniencia
@@ -40,52 +40,52 @@ export class SpareCancellationRequest {
     // y esa operación no debe verse bloqueada ni afectada por esta tabla.
     // Puede quedar apuntando a un registro que ya no existe; eso es esperado.
     @Column({ type: 'varchar', nullable: true })
-    spare_assignment_id: string | null;
+    spare_assignment_id!: string | null;
 
     @Column()
-    order_id: number;
+    order_id!: number;
 
     // Snapshot de los datos al momento de solicitar la cancelación.
     @Column({ type: 'varchar' })
-    sku: string;
+    sku!: string;
 
     @Column({ type: 'varchar' })
-    product_name: string;
+    product_name!: string;
 
     @Column({ type: 'int' })
-    quantity: number;
+    quantity!: number;
 
     @Column({ type: 'decimal', precision: 10, scale: 2 })
-    unit_price: number;
+    unit_price!: number;
 
     @Column({
         type: 'varchar',
         enum: SpareCancellationStatus,
         default: SpareCancellationStatus.PENDING,
     })
-    status: SpareCancellationStatus;
+    status!: SpareCancellationStatus;
 
     @Column({ type: 'uuid', nullable: true })
-    requested_by_id: string | null;
+    requested_by_id!: string | null;
 
     @Column({ type: 'varchar', nullable: true })
-    reason: string | null;
+    reason!: string | null;
 
     @Column({ type: 'varchar', nullable: true })
-    reversal_movement_id: string | null;
+    reversal_movement_id!: string | null;
 
     @Column({ type: 'text', nullable: true })
-    error_detail: string | null;
+    error_detail!: string | null;
 
     @Column({ type: 'int', default: 0 })
-    retry_count: number;
+    retry_count!: number;
 
     @Column({ type: 'timestamp', nullable: true })
-    confirmed_at: Date | null;
+    confirmed_at!: Date | null;
 
     @CreateDateColumn({ type: 'timestamp' })
-    created_at: Date;
+    created_at!: Date;
 
     @UpdateDateColumn({ type: 'timestamp' })
-    updated_at: Date;
+    updated_at!: Date;
 }
