@@ -1,5 +1,5 @@
 import { Controller, HttpException, InternalServerErrorException, Logger } from '@nestjs/common';
-import { MessagePattern, RpcException } from '@nestjs/microservices';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { BadRequestException } from '@nestjs/common';
 import { StockVouchersService } from './stock-vouchers.service';
 
@@ -65,6 +65,28 @@ export class StockVouchersController {
     return this.run('detail', async () => {
       const { companyId } = this.ctx(data);
       return this.service.getDetail(companyId, this.uuid(data?.id, 'El vale'));
+    });
+  }
+
+  @MessagePattern({ cmd: 'review_stock_voucher' })
+  review(data: any) {
+    return this.run('review', async () => {
+      const { companyId, userId } = this.ctx(data);
+      return this.service.review(
+        this.uuid(data?.id, 'El vale'),
+        data?.dto,
+        companyId,
+        userId,
+        data?.files ?? {},
+      );
+    });
+  }
+
+  @MessagePattern({ cmd: 'mark_stock_voucher_auto_seen' })
+  markAutoSeen(data: any) {
+    return this.run('auto_seen', async () => {
+      const { companyId } = this.ctx(data);
+      return this.service.markAutoSeen(companyId, data?.ids ?? []);
     });
   }
 

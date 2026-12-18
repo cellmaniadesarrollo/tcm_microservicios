@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Auth } from '../../common/auth/decorators/auth.decorator';
 import { User } from '../../common/auth/decorators/user.decorator';
 import { CreateStockVoucherGatewayDto } from './dto/create-stock-voucher-gateway.dto';
@@ -8,6 +8,9 @@ import { parseMultipartRequest } from '../../common/helpers/multipart-request.he
 import { FastifyRequest } from 'fastify';
 import { parseJsonField } from '../../common/helpers/parse-json-field.helper';
 import { prepareStockVoucherFiles } from './helpers/stock-voucher-attachments.helper';
+import { Groups } from '../../common/auth/decorators/groups.decorator';
+import { ReviewStockVoucherGatewayDto } from './dto/review-stock-voucher-gateway.dto';
+import { MarkAutoSeenGatewayDto } from './dto/mark-auto-seen-gateway.dto';
 
 
 @Controller('stock-vouchers')
@@ -45,6 +48,13 @@ export class StockVouchersController {
         return this.stockVouchersService.getOrderSummary(orderId, this.ctx(user));
     }
 
+    /** El encargado marca como vistas las revisiones autoaceptadas. */
+    @Post('auto-seen')
+    @Groups() // <-- el mismo grupo que uses en review
+    async markAutoSeen(@Body() body: MarkAutoSeenGatewayDto, @User() user: any) {
+        return this.stockVouchersService.markAutoSeen(body.ids, this.ctx(user));
+    }
+
     // ── Vales ──
 
     @Post()
@@ -63,5 +73,18 @@ export class StockVouchersController {
     @Get(':id')
     async getDetail(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
         return this.stockVouchersService.getDetail(id, this.ctx(user));
+    }
+
+    @Patch(':id/review')
+    @Groups() // <-- pon el grupo real
+    async review(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Req() request: FastifyRequest,
+        @User() user: any,
+    ) {
+        const { files, formData } = await parseMultipartRequest(request);
+        const dto = await parseJsonField(ReviewStockVoucherGatewayDto, formData.data);
+        const attachments = await prepareStockVoucherFiles(files, 1); // solo campo photos_0
+        return this.stockVouchersService.review(id, dto, attachments, this.ctx(user));
     }
 }

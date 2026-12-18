@@ -15,11 +15,12 @@ import { AwsS3Module } from '../aws-s3/aws-s3.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { SpareCancellationsModule } from '../spare-cancellations/spare-cancellations.module';
 import { StockVouchersCancellationController } from './stock-vouchers-cancellation.controller';
+import { StockVoucherReview } from './entities/stock-voucher-review.entity';
+import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([StockMovementReason, StockVoucher, StockVoucherLine, StockVoucherLineUnit, StockVoucherAttachment,
-    ]),
+    TypeOrmModule.forFeature([StockMovementReason, StockVoucher, StockVoucherLine, StockVoucherLineUnit, StockVoucherAttachment, StockVoucherReview, StockVoucherReviewAttachment]),
     CompaniesModule,   // MainBranchService
     StockModule,       // StockService
     SequencesModule,

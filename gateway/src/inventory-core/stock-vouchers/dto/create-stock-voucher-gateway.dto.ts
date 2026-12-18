@@ -3,6 +3,7 @@ import {
     ArrayMaxSize,
     ArrayMinSize,
     IsArray,
+    IsBoolean,
     IsInt,
     IsOptional,
     IsString,
@@ -75,4 +76,8 @@ export class CreateStockVoucherGatewayDto {
     @ValidateNested({ each: true })
     @Type(() => StockVoucherLineGatewayDto)
     lines!: StockVoucherLineGatewayDto[];
+
+    @IsOptional()
+    @IsBoolean()
+    needsReview?: boolean;
 }
