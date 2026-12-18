@@ -14,6 +14,7 @@ import { REMINDER_INTERVALS, LAST_REMINDER_STEP, MAX_DAYS_FROM_START, addDays } 
 import { MessagePurpose } from '../whatsapp/entities/whatsapp-routing.entity';
 import { WhatsappTemplateEvent } from '../whatsapp/entities/whatsapp-template.entity';
 import { ORDER_STATUS_TO_EVENT, reminderStepToEvent } from './helpers/template-event.helper';
+import { MailService } from '../mail/services/mail.service';
 
 // ── Constantes de estado ──────────────────────────────────────────────────────
 const STATUS_TRABAJO_FINALIZADO = 'TRABAJO FINALIZADO';
@@ -47,6 +48,7 @@ export class NotificationsService {
         private readonly customerRepo: Repository<CustomerCache>, // 🆕
         @Inject(CHANNEL_WHATSAPP)
         private readonly whatsapp: INotificationChannel,
+        private readonly mail: MailService,
     ) { }
 
     // ── Llamados desde el consumer ────────────────────────────────────────────
@@ -159,6 +161,7 @@ export class NotificationsService {
         code: string;
         token: string;
         shareLink: string | null;
+        email?: string | null;
     }): Promise<void> {
         const customerId = Number(data.customerId);
         if (!Number.isInteger(customerId)) {
@@ -171,56 +174,55 @@ export class NotificationsService {
             this.getMobileContact(customerId),
         ]);
 
-        if (!customer || !phone) {
-            this.logger.warn(
-                `REFERRAL_WELCOME: cliente ${customerId} sin ${!customer ? 'registro en cache' : 'móvil'}, se omite`,
-            );
-            return;
+        const firstName = customer?.firstName?.trim() || 'cliente';
+        const link = data.shareLink ?? '';
+
+        // ── WhatsApp (igual que antes, pero ya no bloquea el correo) ──
+        if (customer && phone) {
+            const message =
+                `¡Hola ${firstName}! 🎁 Tu código de referido es *${data.code}*.` +
+                (link ? ` Compártelo con este enlace: ${link}` : '');
+            const logBase = {
+                orderId: null, customerId, type: 'REFERRAL_WELCOME' as const,
+                recipient: phone, message, channel: 'WHATSAPP' as const,
+            };
+            try {
+                await this.whatsapp.send(phone, message, {
+                    companyId: data.companyId,
+                    purpose: 'NOTIFICATIONS',
+                    event: 'REFERRAL_WELCOME',
+                    data: {
+                        customer: { firstName },
+                        referral: { code: data.code, token: data.token, cardLink: link },
+                    },
+                });
+                await this.logRepo.save(this.logRepo.create({ ...logBase, status: 'SENT', sentAt: new Date() }));
+            } catch (err: any) {
+                await this.logRepo.save(this.logRepo.create({
+                    ...logBase, status: 'FAILED', errorMessage: err?.message ?? 'Error desconocido',
+                }));
+                this.logger.error(`REFERRAL_WELCOME WhatsApp falló para ${phone}: ${err?.message}`);
+            }
+        } else {
+            this.logger.warn(`REFERRAL_WELCOME: cliente ${customerId} sin ${!customer ? 'registro en cache' : 'móvil'}, se omite WhatsApp`);
         }
 
-        const link = data.shareLink ?? '';
-        // Texto de respaldo (Baileys) si no hay plantilla oficial activa
-        const message =
-            `¡Hola ${customer.firstName}! 🎁 Tu código de referido es *${data.code}*.` +
-            (link ? ` Compártelo con este enlace: ${link}` : '');
-
-        const logBase = {
-            orderId: null,
-            customerId,
-            type: 'REFERRAL_WELCOME' as const,
-            recipient: phone,
-            message,
-            channel: 'WHATSAPP' as const,
-        };
-
-        const firstName = customer.firstName?.trim() || 'cliente';
-
+        // ── Correo ──
+        const email = (data.email ?? (customer as any)?.email ?? '').trim();
+        if (!email) {
+            this.logger.warn(`REFERRAL_WELCOME: cliente ${customerId} sin email, se omite correo`);
+            return;
+        }
         try {
-            await this.whatsapp.send(phone, message, {
+            const res = await this.mail.send({
                 companyId: data.companyId,
-                purpose: 'NOTIFICATIONS',
-                event: 'REFERRAL_WELCOME',
-                data: {
-                    customer: { firstName },
-                    referral: {
-                        code: data.code,        // body → PDHX-6AZC
-                        token: data.token,      // botón → public_token
-                        cardLink: link,
-                    },
-                },
+                type: 'REFERRAL_WELCOME',
+                to: email,
+                payload: { firstName, code: data.code, shareLink: data.shareLink },
             });
-            await this.logRepo.save(
-                this.logRepo.create({ ...logBase, status: 'SENT', sentAt: new Date() }),
-            );
+            this.logger.log(`REFERRAL_WELCOME correo enviado a ${email} (${res.messageId})`);
         } catch (err: any) {
-            await this.logRepo.save(
-                this.logRepo.create({
-                    ...logBase,
-                    status: 'FAILED',
-                    errorMessage: err?.message ?? 'Error desconocido',
-                }),
-            );
-            this.logger.error(`REFERRAL_WELCOME falló para ${phone}: ${err?.message}`);
+            this.logger.error(`REFERRAL_WELCOME correo falló para ${email}: ${err?.message}`);
         }
     }
 
