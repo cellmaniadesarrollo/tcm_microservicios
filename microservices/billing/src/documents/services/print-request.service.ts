@@ -18,6 +18,9 @@ const QUALITY_TO_CONDITION: Record<string, OpenBoxCondition> = {
   'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
 };
 
+// Calidades que dan garantía en FACTURAS
+const INVOICE_WARRANTY_QUALITIES = new Set(['OPEN BOX', 'ORIGINAL OPEN BOX', 'ORIGINAL CELL']);
+
 @Injectable()
 export class PrintRequestService {
   constructor(private readonly ds: DataSource, private readonly kafka: KafkaProducerService) {}
@@ -25,7 +28,7 @@ export class PrintRequestService {
   async request(companyId: string, id: string, type: 'INVOICE' | 'RECEIPT', format: PrintFormat = 'FULL') {
     const printRequestId = randomUUID();
     const event = type === 'INVOICE'
-      ? await this.invoiceEvent(companyId, id)
+      ? await this.invoiceEvent(companyId, id, format)
       : await this.receiptEvent(companyId, id, format);
 
     const ok = await this.kafka.emit(
@@ -39,30 +42,53 @@ export class PrintRequestService {
     return { queued: true };
   }
 
-  /** Para que el front sepa si muestra "Solo garantía". */
+  /** Recibos: el front muestra "Solo garantía" si hay Open Box. */
   async printOptions(companyId: string, id: string) {
     const r = await this.loadReceipt(companyId, id);
     const items = await this.openBoxItems(r);
     return { hasOpenBox: items.length > 0 };
   }
 
-  private async invoiceEvent(companyId: string, id: string) {
+  /** Facturas: el front muestra "Solo garantía" si hay Original Cell u Open Box. */
+  async invoicePrintOptions(companyId: string, id: string) {
     const d = await this.ds.getRepository(SriDocument).findOne({ where: { id, companyId } });
-    if (!d) throw new NotFoundException('Factura no encontrada.');
-    if (d.documentTypeCode !== '01' || d.statusCode !== 'AUT' || !d.xmlAuthorized)
-      throw new BadRequestException('Solo se imprimen facturas autorizadas.');
+    if (!d?.xmlAuthorized) throw new NotFoundException('Factura no encontrada.');
+    const q = await this.invoiceQualities(companyId, d.xmlAuthorized);
+    const vals = Object.values(q).map(norm);
+    return {
+      hasOriginalCell: vals.includes('ORIGINAL CELL'),
+      hasOpenBox: vals.some((v) => v === 'OPEN BOX' || v === 'ORIGINAL OPEN BOX'),
+      hasWarranty: vals.some((v) => INVOICE_WARRANTY_QUALITIES.has(v)),
+    };
+  }
 
-    // codigoPrincipal -> calidad (el XML puede venir escapado)
+  /** codigoPrincipal (sku) -> calidad. El XML puede venir escapado. */
+  private async invoiceQualities(companyId: string, xml: string): Promise<Record<string, string>> {
     const codes = [
-      ...d.xmlAuthorized.matchAll(/(?:<|&lt;)codigoPrincipal(?:>|&gt;)(.*?)(?:<|&lt;)\/codigoPrincipal/g),
+      ...xml.matchAll(/(?:<|&lt;)codigoPrincipal(?:>|&gt;)(.*?)(?:<|&lt;)\/codigoPrincipal/g),
     ].map((m) => m[1].trim()).filter(Boolean);
     const products = codes.length
       ? await this.ds.getRepository(ProductReplica).find({ where: { companyId, sku: In(codes) } })
       : [];
     const qualityByCode: Record<string, string> = {};
     for (const p of products) if (p.qualityName) qualityByCode[p.sku] = p.qualityName;
+    return qualityByCode;
+  }
 
-    console.log('INVOICE print', { codes, qualityByCode });
+  private async invoiceEvent(companyId: string, id: string, format: PrintFormat = 'FULL') {
+    const d = await this.ds.getRepository(SriDocument).findOne({ where: { id, companyId } });
+    if (!d) throw new NotFoundException('Factura no encontrada.');
+    if (d.documentTypeCode !== '01' || d.statusCode !== 'AUT' || !d.xmlAuthorized)
+      throw new BadRequestException('Solo se imprimen facturas autorizadas.');
+
+    const qualityByCode = await this.invoiceQualities(companyId, d.xmlAuthorized);
+
+    if (format === 'WARRANTY') {
+      const has = Object.values(qualityByCode).some((v) => INVOICE_WARRANTY_QUALITIES.has(norm(v)));
+      if (!has) throw new BadRequestException('Esta factura no tiene productos con garantía.');
+    }
+
+    console.log('INVOICE print', { format, qualityByCode });
 
     return {
       id: d.id,
