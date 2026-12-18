@@ -6,6 +6,7 @@ import { Model } from '../../devices-replica/entities/model.entity';
 import { ProductImage } from '../../products/entities/product-image.entity';
 import { ProductSpec } from '../../products/entities/product-spec.entity';
 import { Product } from '../../products/entities/product.entity';
+import { TrackingMode } from '../../products/enums/product.enums'; // CAMBIO
 import { SpecInput } from '../../products/helpers/product-spec.helpers';
 import { ProductImagesService } from '../../products/images/product-images.service';
 import { ProductsService } from '../../products/products.service';
@@ -34,7 +35,8 @@ export class IntakeProductResolver {
     ) { }
 
     /**
-     * Busca el producto (nombre + tipo + modelo + color + calidad + especificaciones). Si no existe, lo crea.
+     * Busca el producto (nombre + tipo + modelo + color + calidad + condición + especificaciones). Si no existe, lo crea.
+     * Con `trackingMode`, solo reutiliza productos con ese modo de seguimiento y, si crea uno, lo crea con él.
      * Con `attachModelImage` (equipo completo) le pone la foto del modelo si aún no tiene ninguna.
      * La foto es "best effort": si falla la descarga, el ingreso sigue sin ella.
      */
@@ -45,6 +47,8 @@ export class IntakeProductResolver {
             colorId?: string; qualityId?: string; conditionId?: string; usageIds: string[]; basePrice: number;
             specs?: SpecInput[];
             attachModelImage?: boolean;
+            /** CAMBIO: si se indica, solo se reutilizan/crean productos con este modo de seguimiento. */
+            trackingMode?: TrackingMode;
         },
     ): Promise<string> {
         const specs = p.specs ?? [];
@@ -59,6 +63,7 @@ export class IntakeProductResolver {
                 ...(p.colorId ? { colorId: p.colorId } : {}),
                 ...(p.qualityId ? { qualityId: p.qualityId } : {}),
                 ...(p.conditionId ? { conditionId: p.conditionId } : {}),
+                ...(p.trackingMode ? { trackingMode: p.trackingMode } : {}), // CAMBIO
             },
             select: { id: true },
         });
@@ -100,7 +105,8 @@ export class IntakeProductResolver {
                 usageIds: p.usageIds,
                 basePrice: p.basePrice,
                 specs,
-            },
+                trackingMode: p.trackingMode, // CAMBIO (requiere que products.create lo acepte)
+            } as any,
             companyId,
             userId,
         );
