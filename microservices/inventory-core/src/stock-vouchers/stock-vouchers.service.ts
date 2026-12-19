@@ -31,7 +31,7 @@ import { INVENTORY_CORE_ORIGIN, SPARE_EVENTS, SPARE_TOPICS } from '../outbox/con
 import { SpareCancellationsService } from '../spare-cancellations/services/spare-cancellations.service';
 import { StockVoucherReview } from './entities/stock-voucher-review.entity';
 import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
-
+import { StockVoucherTransfer } from './entities/stock-voucher-transfer.entity';
 // Filtros fijos del selector de lotes. Para sumar otros, agrégalos aquí.
 
 // PRUEBAS: sin filtros, se listan todos los lotes con stock.
@@ -1524,5 +1524,152 @@ export class StockVouchersService {
         const h = createHash('sha256').update(`spare_cancellation_approve:${requestId}`).digest('hex');
         const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
         return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    }
+
+    // ═════════════════════════════ Traspaso entre órdenes ═════════════════════════════
+
+    /** Repuestos de otras órdenes en TRABAJO FINALIZADO (estado 7), del mismo modelo que la receptora. */
+    async searchDonors(companyId: string, receiverOrderId: number, q?: string) {
+        const term = (q ?? '').trim();
+        const like = term ? `%${term.replace(/[\\%_]/g, '\\$&')}%` : null;
+
+        return this.dataSource.query(
+            `SELECT l.id AS "lineId", v.id AS "voucherId", v.code AS "voucherCode",
+                    o.id AS "orderId", o.order_number AS "orderNumber", o.customer_name AS "customerName",
+                    o.device_brand AS "brand", o.device_model AS "model", o.source_updated_at AS "since",
+                    GREATEST(0, (now()::date - o.source_updated_at::date)) AS "daysFinalized",
+                    p.sku, COALESCE(pn.name, p.sku) AS "productName", lot.code AS "lotCode",
+                    l.sale_price AS "salePrice",
+                    (l.quantity - COALESCE(r.returned, 0))::int AS "pending"
+               FROM stock_voucher_lines l
+               JOIN stock_vouchers v ON v.id = l.voucher_id AND v.direction = 'OUT' AND v.order_id IS NOT NULL
+               JOIN orders_replica o ON o.id = v.order_id AND o.company_id = v.company_id::text
+               JOIN orders_replica rcv ON rcv.id = $2 AND rcv.company_id = $1::text
+               JOIN products p ON p.id = l.product_id
+               LEFT JOIN product_names pn ON pn.id = p.product_name_id
+               JOIN lots lot ON lot.id = l.lot_id
+               LEFT JOIN LATERAL (
+                    SELECT SUM(rl.quantity)::int AS returned
+                      FROM stock_voucher_lines rl WHERE rl.origin_line_id = l.id) r ON true
+              WHERE v.company_id = $1::uuid
+                AND o.status_id = 7
+                AND o.id <> rcv.id
+                AND o.device_model = rcv.device_model
+                AND o.device_brand IS NOT DISTINCT FROM rcv.device_brand
+                AND l.quantity - COALESCE(r.returned, 0) > 0
+                AND NOT EXISTS (SELECT 1 FROM spare_cancellation_requests c
+                                 WHERE c.movement_id = l.id::text AND c.status = 'PENDING')
+                AND ($3::text IS NULL OR p.sku ILIKE $3 OR pn.name ILIKE $3)
+              ORDER BY o.source_updated_at ASC NULLS LAST
+              LIMIT 30`,
+            [companyId, receiverOrderId, like],
+        );
+    }
+
+    /** Retorno (IN) de la orden donante + nueva salida (OUT) a la receptora, en una sola transacción. */
+    async transferBetweenOrders(dto: any, companyId: string, userId: string) {
+        const clientRequestId = asUuid(dto?.clientRequestId, 'clientRequestId');
+        const originLineId = asUuid(dto?.originLineId, 'La línea de origen');
+        const toOrderId = Number(dto?.receiverOrderId);
+        if (!Number.isInteger(toOrderId) || toOrderId <= 0) throw bad('La orden receptora no es válida');
+        const qty = dto?.quantity == null ? 1 : Number(dto.quantity);
+        if (!Number.isInteger(qty) || qty <= 0) throw bad('La cantidad no es válida');
+
+        const replay = (t: StockVoucherTransfer) => ({
+            transferId: t.id, returnVoucherId: t.returnVoucherId, issueVoucherId: t.issueVoucherId, replayed: true,
+        });
+
+        const prior = await this.dataSource.manager.findOne(StockVoucherTransfer, { where: { companyId, clientRequestId } });
+        if (prior) return replay(prior);
+
+        // ids deterministas por solicitud: un reintento no duplica vales
+        const derive = (tag: string) => {
+            const h = createHash('sha256').update(`${tag}:${clientRequestId}`).digest('hex');
+            const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+            return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+        };
+
+        let outboxIds: string[] = [];
+        let result: any;
+
+        try {
+            result = await this.dataSource.transaction(async (em) => {
+                await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`stock_transfer_req:${companyId}:${clientRequestId}`]);
+                const again = await em.findOne(StockVoucherTransfer, { where: { companyId, clientRequestId } });
+                if (again) return replay(again);
+
+                const line = await em.findOne(StockVoucherLine, { where: { id: originLineId } });
+                if (!line) throw notFound('La línea del repuesto no existe');
+                const origin = await em.findOne(StockVoucher, {
+                    where: { id: line.voucherId, companyId, direction: VoucherDirection.OUT },
+                });
+                if (!origin?.orderId) throw bad('El repuesto no está asignado a una orden');
+                if (origin.orderId === toOrderId) throw bad('La orden donante y la receptora son la misma');
+
+                const donor = await this.loadOrder(em, companyId, origin.orderId);
+                const receiver = await this.loadOrder(em, companyId, toOrderId);
+                if (donor.status_id !== 7) throw bad(`La orden #${donor.order_number} ya no está en TRABAJO FINALIZADO`);
+                if (donor.device_model !== receiver.device_model || (donor.device_brand ?? null) !== (receiver.device_brand ?? null)) {
+                    throw bad('Las órdenes no son del mismo modelo de equipo');
+                }
+
+                const progress = await this.returnProgress(em, [line.id]);
+                const pending = line.quantity - (progress.qty.get(line.id) ?? 0);
+                if (qty > pending) throw bad(`Solo hay ${pending} disponible(s) para traspasar`);
+
+                const issued = await em.find(StockVoucherLineUnit, { where: { lineId: line.id } });
+                const returnedSet = progress.units.get(line.id) ?? new Set<string>();
+                const pendingUnits = issued.map((u) => u.unitId).filter((u) => !returnedSet.has(u));
+                const unitIds = issued.length ? pendingUnits.slice(0, qty) : [];
+                if (issued.length && unitIds.length !== qty) throw bad('No hay suficientes unidades pendientes en esa línea');
+
+                const inReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'TRASPASO_ORDEN', status: true } });
+                if (!inReason) throw bad('Falta el motivo TRASPASO_ORDEN');
+                const outReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'REPARACION_DANO', status: true } });
+                if (!outReason) throw bad('Falta el motivo REPARACION_DANO');
+
+                const ctx: Ctx = { companyId, userId };
+                const mk = (obj: any) => {
+                    const input = this.normalizeInput(obj);
+                    const { clientRequestId: _c, ...content } = input;
+                    return { input, hash: createHash('sha256').update(JSON.stringify(content)).digest('hex') };
+                };
+
+                // 1) Retorno de la orden donante
+                const inVoucherId = randomUUID();
+                const a = mk({
+                    clientRequestId: derive('transfer_in'), reasonId: inReason.id, originVoucherId: origin.id,
+                    note: `Traspaso a la orden #${receiver.order_number}`,
+                    lines: [{ originLineId: line.id, quantity: qty, unitIds }],
+                });
+                const ids1 = await this.createIn(em, ctx, a.input, inReason, inVoucherId, a.hash);
+
+                // 2) Salida a la orden receptora: mismo lote y mismas unidades
+                const outVoucherId = randomUUID();
+                const b = mk({
+                    clientRequestId: derive('transfer_out'), reasonId: outReason.id, employeeId: userId, orderId: toOrderId,
+                    note: `Traspaso desde la orden #${donor.order_number}`,
+                    lines: [{ lotId: line.lotId, quantity: qty, unitIds }],
+                });
+                const ids2 = await this.createOut(em, ctx, b.input, outReason, outVoucherId, b.hash);
+                outboxIds = [...ids1, ...ids2];
+
+                const saved = await em.save(StockVoucherTransfer, em.create(StockVoucherTransfer, {
+                    companyId, clientRequestId, fromOrderId: donor.id, toOrderId, originLineId: line.id,
+                    returnVoucherId: inVoucherId, issueVoucherId: outVoucherId, quantity: qty, createdById: userId,
+                }));
+                await this.audit.log(em, {
+                    companyId, entity: StockVoucher, entityId: outVoucherId, action: AuditAction.CREATED, userId,
+                });
+
+                return { transferId: saved.id, returnVoucherId: inVoucherId, issueVoucherId: outVoucherId, replayed: false };
+            });
+        } catch (error: any) {
+            if (error?.code === '23505') throw conflict('Conflicto al registrar el traspaso, intenta de nuevo');
+            throw error;
+        }
+
+        void this.outbox.dispatchNow(outboxIds);
+        return result;
     }
 }
