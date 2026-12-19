@@ -6,7 +6,11 @@ import { AcqPlatform } from './platforms/entities/acq-platform.entity';
 import { AcqChannel } from './channels/entities/acq-channel.entity';
 import { AcqCampaign } from './campaigns/entities/acq-campaign.entity';
 import { AcqPublication } from './publications/entities/acq-publication.entity';
-import { ReferralProfile } from '../referral-profiles/entities/referral-profile.entity';
+import {
+  ReferralProfile,
+  ReferralProfileSource,
+} from '../referral-profiles/entities/referral-profile.entity';
+import { ReferralProfilesService } from '../referral-profiles/referral-profiles.service';
 import { CustomerCache } from '../customers-events/entities/customer-cache.entity';
 import {
   ClaimSource, ClaimStatus, ReferralClaim,
@@ -41,6 +45,7 @@ export class AcquisitionService {
     @InjectRepository(AcqPublication) private readonly publications: Repository<AcqPublication>,
     @InjectRepository(ReferralProfile) private readonly profiles: Repository<ReferralProfile>,
     @InjectRepository(CustomerCache) private readonly cache: Repository<CustomerCache>,
+    private readonly profilesSvc: ReferralProfilesService,
   ) {}
 
   /** Plataforma → canal → publicaciones, armado con las relaciones reales */
@@ -101,10 +106,9 @@ export class AcquisitionService {
     };
   }
 
-  /** Solo clientes que ya tienen código de referido */
+  /** Clientes del cache (con o sin perfil de referido), por cédula o nombre */
   async searchReferrers(companyId: string, q: string) {
     const tokens = norm(q ?? '').split(/\s+/).filter(Boolean);
-    console.log('referral.search', { companyId, q, tokens });
     if (!tokens.length || tokens.join('').length < 2) return [];
 
     const qb = this.cache
@@ -156,16 +160,31 @@ export class AcquisitionService {
     if (i.howArrived === HowArrived.REFERRED && !i.referrerPending) {
       referrerId = i.referrer?.customerId ?? null;
       if (!referrerId) throw new BadRequestException('Falta el recomendador');
-      if (referrerId === i.customerId) throw new BadRequestException('Un cliente no puede recomendarse a sí mismo');
-      const ok = await this.profiles.exist({ where: { customerId: referrerId, companyId: i.companyId } });
-      if (!ok) throw new BadRequestException('El recomendador no tiene código de referido');
+      if (referrerId === i.customerId) {
+        throw new BadRequestException('Un cliente no puede recomendarse a sí mismo');
+      }
+
+      // Debe existir como cliente (id válido del cache, nunca un _id de Mongo)
+      const refCustomer = await this.cache.findOne({
+        where: { customerId: referrerId, companyId: i.companyId },
+      });
+      if (!refCustomer) {
+        throw new BadRequestException('El recomendador no existe como cliente');
+      }
+      // Siempre se guarda el id del cache
+      referrerId = refCustomer.customerId;
+
+      // Si no tiene perfil, se crea en silencio (sin WhatsApp ni correo).
+      // Es idempotente: si ya tiene, lo devuelve sin tocar su origen.
+      await this.profilesSvc.ensureForCustomer(referrerId, i.companyId, {
+        type: 'MANUAL',
+      });
     }
 
     await this.ds.transaction(async (m) => {
       try {
-        await m.insert(CustomerAcquisition, {  // ← entidad nueva
+        await m.insert(CustomerAcquisition, {
           companyId: i.companyId,
-          // orderId eliminado
           customerId: i.customerId,
           howArrived: i.howArrived,
           platformId, channelId, campaignId, publicationId,
