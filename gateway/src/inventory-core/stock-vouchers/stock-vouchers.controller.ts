@@ -11,7 +11,7 @@ import { prepareStockVoucherFiles } from './helpers/stock-voucher-attachments.he
 import { Groups } from '../../common/auth/decorators/groups.decorator';
 import { ReviewStockVoucherGatewayDto } from './dto/review-stock-voucher-gateway.dto';
 import { MarkAutoSeenGatewayDto } from './dto/mark-auto-seen-gateway.dto';
-
+import { TransferBetweenOrdersGatewayDto } from './dto/transfer-between-orders-gateway.dto';
 
 @Controller('stock-vouchers')
 @Auth()
@@ -46,6 +46,23 @@ export class StockVouchersController {
     @Get('orders/:orderId')
     async getOrderSummary(@Param('orderId', ParseIntPipe) orderId: number, @User() user: any) {
         return this.stockVouchersService.getOrderSummary(orderId, this.ctx(user));
+    }
+
+    /** Repuestos de otras órdenes finalizadas, del mismo modelo, que se pueden traspasar a la orden receptora. */
+    @Get('donors')
+    async donors(
+        @Query('orderId', ParseIntPipe) orderId: number,
+        @Query('q') q: string | undefined,
+        @User() user: any,
+    ) {
+        return this.stockVouchersService.searchDonors(orderId, q, this.ctx(user));
+    }
+
+    /** Traspasa un repuesto de una orden finalizada a otra (retorno + nueva salida, atómico). */
+    @Post('transfer')
+    @Groups('GRUPO_INVENTARIO') // <-- ajusta al grupo que corresponda
+    async transfer(@Body() dto: TransferBetweenOrdersGatewayDto, @User() user: any) {
+        return this.stockVouchersService.transferBetweenOrders(dto, this.ctx(user));
     }
 
     /** El encargado marca como vistas las revisiones autoaceptadas. */

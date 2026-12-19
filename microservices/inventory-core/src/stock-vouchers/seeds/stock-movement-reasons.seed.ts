@@ -33,4 +33,5 @@ export const STOCK_MOVEMENT_REASONS_SEED: ReadonlyArray<{
 
         // ── Retorno adicional del nuevo módulo (opcional) ──
         { code: 'DEVOLUCION', name: 'DEVOLUCION', direction: VoucherDirection.IN, orderLink: ReasonOrderLink.FORBIDDEN, isReturnable: false, sortOrder: 150 },
+        { code: 'TRASPASO_ORDEN', name: 'TRASPASO ENTRE ORDENES', direction: VoucherDirection.IN, orderLink: ReasonOrderLink.REQUIRED, isReturnable: false, sortOrder: 160 },
     ];

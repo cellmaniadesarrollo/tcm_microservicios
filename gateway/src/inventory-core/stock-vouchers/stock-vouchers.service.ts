@@ -4,6 +4,7 @@ import { CreateStockVoucherGatewayDto } from './dto/create-stock-voucher-gateway
 import { ListStockVouchersQueryDto } from './dto/list-stock-vouchers-query.dto';
 import { StockVoucherFilesPayload } from './helpers/stock-voucher-attachments.helper';
 import { ReviewStockVoucherGatewayDto } from './dto/review-stock-voucher-gateway.dto';
+import { TransferBetweenOrdersGatewayDto } from './dto/transfer-between-orders-gateway.dto';
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
 
@@ -33,6 +34,14 @@ export class StockVouchersService {
 
     async getOrderSummary(orderId: number, user: UserCtx) {
         return this.inventoryClient.send('get_order_stock_summary', { orderId, user });
+    }
+
+    async searchDonors(orderId: number, q: string | undefined, user: UserCtx) {
+        return this.inventoryClient.send('search_stock_voucher_donors', { orderId, q, user });
+    }
+
+    async transferBetweenOrders(dto: TransferBetweenOrdersGatewayDto, user: UserCtx) {
+        return this.inventoryClient.send('transfer_stock_voucher_between_orders', { dto, user });
     }
 
     async searchLots(productId: string, user: UserCtx) {
