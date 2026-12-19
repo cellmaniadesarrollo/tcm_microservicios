@@ -10,12 +10,16 @@ import { AcqPublication } from './publications/entities/acq-publication.entity';
 import { ReferralProfile } from '../referral-profiles/entities/referral-profile.entity';
 import { CustomerCache } from '../customers-events/entities/customer-cache.entity';
 import { ReferralClaim } from '../referral-claims/entities/referral-claim.entity';
+import { ReferralProfilesModule } from '../referral-profiles/referral-profiles.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([
-    CustomerAcquisition, AcqPlatform, AcqChannel, AcqCampaign, AcqPublication,
-    ReferralProfile, CustomerCache, ReferralClaim,
-  ])],
+  imports: [
+    TypeOrmModule.forFeature([
+      CustomerAcquisition, AcqPlatform, AcqChannel, AcqCampaign, AcqPublication,
+      ReferralProfile, CustomerCache, ReferralClaim,
+    ]),
+    ReferralProfilesModule,
+  ],
   controllers: [AcquisitionController],
   providers: [AcquisitionService],
 })
