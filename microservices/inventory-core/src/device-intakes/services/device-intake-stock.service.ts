@@ -13,6 +13,7 @@ import { ReceiptLine } from '../../receipts/entities/receipt-line.entity';
 import { ReceiptPayment } from '../../receipts/entities/receipt-payment.entity';
 import { Receipt } from '../../receipts/entities/receipt.entity';
 import { PaymentMethod, PaymentStatus, ReceiptSource, ReceiptStatus } from '../../receipts/enums/receipt.enums';
+import { Lot } from '../../stock/entities/lot.entity';
 import { StockUnit } from '../../stock/entities/stock-unit.entity';
 import { LotOriginType } from '../../stock/enums/stock.enums';
 import { StockService } from '../../stock/stock.service';
@@ -35,7 +36,9 @@ export interface IntakeStockLine {
 export interface IntakeStockResult {
     lineRef: string;
     productId: string;
+    sku: string;
     lotId: string;
+    lotCode: number;
     unitId?: string;
 }
 
@@ -83,7 +86,7 @@ export class DeviceIntakeStockService {
         const productIds = [...new Set(p.lines.map((l) => l.productId))];
         const products = await em.find(Product, {
             where: { id: In(productIds), companyId: p.companyId, status: true },
-            select: { id: true, trackingMode: true, hasTax: true, priceIncludesTax: true },
+            select: { id: true, sku: true, trackingMode: true, hasTax: true, priceIncludesTax: true },
         });
         if (products.length !== productIds.length) throw bad('Alguno de los productos no existe o está inactivo');
         const productById = new Map(products.map((x) => [x.id, x]));
@@ -190,13 +193,27 @@ export class DeviceIntakeStockService {
             action: AuditAction.CREATED, userId: p.userId,
         });
 
+        // Número de cada lote creado
+        const createdLots = await em.find(Lot, {
+            where: { id: In([...lotByRef.values()]), companyId: p.companyId },
+            select: { id: true, code: true },
+        });
+        const codeByLot = new Map(createdLots.map((x) => [x.id, x.code]));
+
         const results: IntakeStockResult[] = [];
         for (const l of p.lines) {
             const lotId = lotByRef.get(l.lineRef)!;
             const unit = cleanSerials(l.serials).length
                 ? await em.findOne(StockUnit, { where: { lotId }, select: { id: true } })
                 : null;
-            results.push({ lineRef: l.lineRef, productId: l.productId, lotId, unitId: unit?.id });
+            results.push({
+                lineRef: l.lineRef,
+                productId: l.productId,
+                sku: productById.get(l.productId)!.sku,
+                lotId,
+                lotCode: codeByLot.get(lotId)!,
+                unitId: unit?.id,
+            });
         }
         return { receiptId, results };
     }

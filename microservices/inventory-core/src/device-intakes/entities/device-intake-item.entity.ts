@@ -17,4 +17,6 @@ export class DeviceIntakeItem {
     @Column({ name: 'stock_unit_id', type: 'uuid', nullable: true }) stockUnitId?: string | null;
     @Column({ type: 'text', nullable: true }) note?: string | null;
     @Column({ name: 'photo_key', type: 'varchar', length: 300, nullable: true }) photoKey?: string | null;
+    @Column({ type: 'varchar', nullable: true }) sku?: string | null;
+    @Column({ name: 'lot_code', type: 'int', nullable: true }) lotCode?: number | null;
 }
