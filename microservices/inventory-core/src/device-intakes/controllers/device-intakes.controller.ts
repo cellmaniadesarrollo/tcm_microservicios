@@ -33,4 +33,9 @@ export class DeviceIntakesController {
     soldStatus(@Payload() p: { companyId: string; orderIds: number[] }) {
         return this.service.soldStatus(p.companyId, p.orderIds);
     }
+
+    @MessagePattern({ cmd: 'device-intakes.find-by-sku' })
+    findBySku(@Payload() p: { companyId: string; sku: string; lotCode?: number }) {
+        return this.service.findBySku(p.companyId, p.sku, p.lotCode);
+    }
 }

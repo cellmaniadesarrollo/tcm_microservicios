@@ -70,4 +70,8 @@ export class DeviceIntakesGatewayService {
   soldStatus(orderIds: number[], ctx: Ctx) {
     return this.inventory.send('device-intakes.sold-status', { companyId: ctx.companyId, orderIds });
   }
+
+  findBySku(sku: string, lotCode: number | undefined, ctx: Ctx) {
+    return this.inventory.send('device-intakes.find-by-sku', { companyId: ctx.companyId, sku, lotCode });
+  }
 }
