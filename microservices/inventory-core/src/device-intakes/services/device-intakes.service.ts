@@ -21,6 +21,7 @@ import { IntakeProductResolver } from './intake-product-resolver.service';
 import { IntakeSupplierService } from './intake-supplier.service';
 import { normalizeSpecs } from '../../products/helpers/product-spec.helpers';
 import { TrackingMode } from '../../products/enums/product.enums'; // CAMBIO
+import { Receipt } from '../../receipts/entities/receipt.entity';
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const conflict = (m: string) => new RpcException(new ConflictException(m));
@@ -29,7 +30,9 @@ const conflict = (m: string) => new RpcException(new ConflictException(m));
 export interface CreatedIntakeItem {
     productNameId: string;
     productId: string;
+    sku: string;
     lotId: string;
+    lotCode: number;
 }
 
 @Injectable()
@@ -82,7 +85,9 @@ export class DeviceIntakesService {
                     .map((i) => ({
                         productNameId: i.productNameId,
                         productId: i.productId,
+                        sku: i.sku,
                         lotId: i.lotId,
+                        lotCode: i.lotCode,
                     })) as CreatedIntakeItem[],
             };
         }
@@ -274,7 +279,9 @@ export class DeviceIntakesService {
                         value: e.unitCost.toFixed(2),
                         percentage: e.percentage != null ? e.percentage.toFixed(2) : null,
                         productId: r.productId,
+                        sku: r.sku,
                         lotId: r.lotId,
+                        lotCode: r.lotCode,
                         stockUnitId: r.unitId ?? null,
                         photoKey: e.photoKey ?? null,
                     };
@@ -283,7 +290,13 @@ export class DeviceIntakesService {
                 // Lotes creados, para que el frontend asigne cada pieza a una orden
                 createdItems = entries.map((e) => {
                     const r = byRef.get(e.lineRef)!;
-                    return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
+                    return {
+                        productNameId: e.productNameId,
+                        productId: r.productId,
+                        sku: r.sku,
+                        lotId: r.lotId,
+                        lotCode: r.lotCode,
+                    };
                 });
 
                 // Fotos de piezas con stock: se copian al producto después del commit
@@ -368,6 +381,21 @@ export class DeviceIntakesService {
             })),
         );
         return { ...intake, items: withPhotos };
+    }
+
+    /** Órdenes cuyo ingreso creó el lote con ese SKU (lo que viene en la etiqueta). */
+    async findBySku(companyId: string, sku: string, lotCode?: number) {
+        const qb = this.dataSource
+            .createQueryBuilder(DeviceIntakeItem, 'i')
+            .innerJoin(DeviceIntake, 'd', 'd.id = i.intakeId')
+            .innerJoin(Receipt, 'r', 'r.id = d.receiptId')
+            .select('r.documentNumber', 'documentNumber')
+            .where('d.companyId = :companyId AND i.sku = :sku', { companyId, sku })
+            .orderBy('d.createdAt', 'DESC');
+        if (lotCode) qb.andWhere('i.lotCode = :lotCode', { lotCode });
+
+        const rows = await qb.getRawMany<{ documentNumber: string }>();
+        return rows.map((r) => ({ orderNumber: Number(r.documentNumber.replace('ORD-', '')) }));
     }
 
     async listComponents(companyId: string, deviceTypeId?: number | string) {
