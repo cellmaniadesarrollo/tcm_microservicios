@@ -330,6 +330,7 @@ export class StockVouchersService {
 
     private async createIn(
         em: EntityManager, ctx: Ctx, input: VoucherInput, reason: StockMovementReason, voucherId: string, hash: string,
+        opts: { allowTransferOrigin?: boolean } = {},
     ): Promise<string[]> {
         const { companyId, userId } = ctx;
 
@@ -339,6 +340,16 @@ export class StockVouchersService {
             where: { id: input.originVoucherId, companyId, direction: VoucherDirection.OUT },
         });
         if (!origin) throw bad('El vale de salida original no existe');
+
+            // Una salida que llegó por traspaso no se retorna a bodega (solo se puede volver a traspasar)
+        if (!opts.allowTransferOrigin) {
+            const isTransferIssue = await em.exists(StockVoucherTransfer, {
+                where: { companyId, issueVoucherId: origin.id },
+            });
+            if (isTransferIssue) {
+                throw bad('Este movimiento viene de un traspaso entre órdenes y no se puede retornar');
+            }
+        }
 
         const originReason = await em.findOne(StockMovementReason, { where: { id: origin.reasonId, companyId } });
         if (!originReason?.isReturnable) {
@@ -576,6 +587,8 @@ export class StockVouchersService {
             .leftJoin(UserEmployeeCache, 'e', 'e.id = v.employee_id')
             .leftJoin(OrderReplica, 'o', 'o.id = v.order_id AND o.company_id = v.company_id::text')
             .leftJoin(StockVoucherReview, 'rv', 'rv.voucher_id = v.id')
+            .leftJoin(StockVoucherTransfer, 'tin', 'tin.return_voucher_id = v.id AND tin.company_id = v.company_id')
+            .leftJoin(StockVoucherTransfer, 'tout', 'tout.issue_voucher_id = v.id AND tout.company_id = v.company_id')
             .where('v.company_id = :companyId', { companyId });
 
         if (query.direction) {
@@ -601,9 +614,25 @@ export class StockVouchersService {
             if (!['PENDING', 'ACCEPTED', 'REJECTED'].includes(query.reviewStatus)) throw bad('El estado de revisión no es válido');
             qb.andWhere('rv.status = :reviewStatus', { reviewStatus: query.reviewStatus });
         }
-
         if (query.autoUnseen === true || query.autoUnseen === 'true') {
             qb.andWhere('rv.auto_accepted = true AND rv.auto_seen = false');
+        }
+
+        // Solo traspasos
+        if (query.transferOnly === true || query.transferOnly === 'true') {
+            qb.andWhere('(tin.id IS NOT NULL OR tout.id IS NOT NULL)');
+        }
+
+        // Solo vales con solicitudes de cancelación pendientes
+        if (query.cancelPending === true || query.cancelPending === 'true') {
+            qb.andWhere(
+                `EXISTS (SELECT 1
+                           FROM spare_cancellation_requests c
+                           JOIN stock_voucher_lines cl ON cl.id::text = c.movement_id
+                          WHERE cl.voucher_id = v.id
+                            AND c.company_id = v.company_id
+                            AND c.status = 'PENDING')`,
+            );
         }
 
         const search = String(query.search ?? '').trim();
@@ -625,6 +654,11 @@ export class StockVouchersService {
             .clone()
             .leftJoin(UserEmployeeCache, 'cb', 'cb.id = v.created_by_id')
             .leftJoin(StockVoucher, 'ov', 'ov.id = v.origin_voucher_id')
+            .leftJoin(
+                OrderReplica,
+                'o2',
+                'o2.id = COALESCE(tin.to_order_id, tout.from_order_id) AND o2.company_id = v.company_id::text',
+            )
             .select('v.id', 'id')
             .addSelect('v.code', 'code')
             .addSelect('v.direction', 'direction')
@@ -653,7 +687,7 @@ export class StockVouchersService {
                    WHERE ol.voucher_id = v.id)`,
                 'returnedQuantity',
             )
-            .addSelect('(SELECT COUNT(*)::int FROM stock_vouchers rv WHERE rv.origin_voucher_id = v.id)', 'returnCount')
+            .addSelect('(SELECT COUNT(*)::int FROM stock_vouchers rv2 WHERE rv2.origin_voucher_id = v.id)', 'returnCount')
             .addSelect('(SELECT COUNT(*)::int FROM stock_voucher_attachments a WHERE a.voucher_id = v.id)', 'photoCount')
             .leftJoin(UserEmployeeCache, 'rb', 'rb.id = rv.reviewed_by_id')
             .addSelect('rv.status', 'reviewStatus')
@@ -662,6 +696,22 @@ export class StockVouchersService {
             .addSelect(`(rb.first_name || ' ' || rb.last_name)`, 'reviewedByName')
             .addSelect('rv.note', 'reviewNote')
             .addSelect('rv.auto_accepted', 'autoAccepted')
+            .addSelect('COALESCE(tin.id, tout.id)', 'transferId')
+            .addSelect(
+                `CASE WHEN tin.id IS NOT NULL THEN 'FROM' WHEN tout.id IS NOT NULL THEN 'TO' END`,
+                'transferRole',
+            )
+            .addSelect('COALESCE(tin.to_order_id, tout.from_order_id)', 'transferOtherOrderId')
+            .addSelect('o2.order_number', 'transferOtherOrderNumber')
+            .addSelect(
+                `(SELECT COUNT(*)::int
+                    FROM spare_cancellation_requests c
+                    JOIN stock_voucher_lines cl ON cl.id::text = c.movement_id
+                   WHERE cl.voucher_id = v.id
+                     AND c.company_id = v.company_id
+                     AND c.status = 'PENDING')`,
+                'pendingCancellations',
+            )
             .orderBy(sortCol, dir)
             .addOrderBy('v.id', 'ASC')
             .offset((page - 1) * limit)
@@ -676,6 +726,7 @@ export class StockVouchersService {
             const pendingQuantity = isOut ? Math.max(0, totalQuantity - Number(r.returnedQuantity)) : null;
             const orderId = r.orderId != null ? Number(r.orderId) : null;
             const orderStatusId = r.orderStatusId != null ? Number(r.orderStatusId) : null;
+            const transferRole = (r.transferRole as 'FROM' | 'TO' | null) ?? null;
 
             const { canReturn, returnBlock } = this.returnState({
                 direction,
@@ -683,6 +734,7 @@ export class StockVouchersService {
                 pending: pendingQuantity ?? 0,
                 orderId,
                 orderStatusId,
+                isTransferIssue: transferRole === 'TO',
             });
 
             let returnStatus: 'NONE' | 'PARTIAL' | 'FULL' | null = null;
@@ -723,6 +775,15 @@ export class StockVouchersService {
                 photoCount: Number(r.photoCount),
                 canReturn,
                 returnBlock,
+                transfer: r.transferId
+                    ? {
+                        id: r.transferId as string,
+                        role: transferRole as 'FROM' | 'TO',
+                        otherOrderId: r.transferOtherOrderId != null ? Number(r.transferOtherOrderId) : null,
+                        otherOrderNumber: r.transferOtherOrderNumber != null ? Number(r.transferOtherOrderNumber) : null,
+                    }
+                    : null,
+                pendingCancellations: Number(r.pendingCancellations ?? 0),
                 createdAt: r.createdAt as Date,
                 review: r.reviewStatus
                     ? {
@@ -840,79 +901,113 @@ export class StockVouchersService {
             ? await em.findOne(OrderReplica, { where: { id: voucher.orderId, company_id: companyId } })
             : null;
 
-        const attachmentsByLine = await this.mapAttachments(em, companyId, id);
-        const totalPending = lines.reduce(
-            (s, l) => s + Math.max(0, l.quantity - (progress.qty.get(l.id) ?? 0)),
-            0,
-        );
-        const returnState = this.returnState({
-            direction: voucher.direction,
-            isReturnable: reason?.isReturnable ?? false,
-            pending: totalPending,
-            orderId: voucher.orderId ?? null,
-            orderStatusId: order?.status_id ?? null,
-        });
-        return {
-            id: voucher.id,
-            code: voucher.code,
-            direction: voucher.direction,
-            reason: reason ? { id: reason.id, code: reason.code, name: reason.name, isReturnable: reason.isReturnable } : null,
-            employee: { id: voucher.employeeId, name: nameById.get(voucher.employeeId) ?? null },
-            createdBy: { id: voucher.createdById, name: nameById.get(voucher.createdById) ?? null },
-            order: voucher.orderId != null
-                ? {
-                    id: voucher.orderId,
-                    orderNumber: voucher.orderNumber,
-                    statusId: order?.status_id ?? null,
-                    statusName: order?.status_name ?? null,
-                    customerName: order?.customer_name ?? null,
-                }
-                : null,
-            originVoucher: originVoucher ? { id: originVoucher.id, code: originVoucher.code } : null,
-            returns: returns.map((r) => ({ id: r.id, code: r.code, createdAt: r.createdAt })),
-            note: voucher.note ?? null,
-            review: reviewRow
-                ? {
-                    status: reviewRow.status,
-                    autoAccepted: reviewRow.autoAccepted,
-                    reviewedBy: reviewRow.reviewedById ? { id: reviewRow.reviewedById, name: reviewerName } : null,
-                    reviewedAt: reviewRow.reviewedAt,
-                    note: reviewRow.note,
-                    returnVoucherId: reviewRow.returnVoucherId,
-                    photos: reviewPhotos,
-                }
-                : null,
-            createdAt: voucher.createdAt,
-            ...returnState,
-            lines: lines.map((l) => {
-                const units = lineUnits.filter((u) => u.lineId === l.id).map((u) => ({
-                    unitId: u.unitId,
-                    serials: serialsByUnit.get(u.unitId) ?? [],
-                    returned: progress.units.get(l.id)?.has(u.unitId) ?? false,
-                }));
-                const returned = progress.qty.get(l.id) ?? 0;
-                return {
-                    id: l.id,
-                    lineNo: l.lineNo,
-                    productId: l.productId,
-                    productSku: productById.get(l.productId)?.sku ?? null,
-                    lotId: l.lotId,
-                    lotCode: lotById.get(l.lotId)?.code ?? null,
-                    quantity: l.quantity,
-                    unitCost: l.unitCost,
-                    salePrice: l.salePrice,
-                    billableInSales: l.billableInSales,
-                    billableInRepairOrders: l.billableInRepairOrders,
-                    originLineId: l.originLineId ?? null,
-                    units,
-                    attachments: attachmentsByLine.get(l.id) ?? [],
-                    ...(voucher.direction === VoucherDirection.OUT
-                        ? { returned, pending: Math.max(0, l.quantity - returned) }
-                        : {}),
-                };
-            }),
-        };
-    }
+            const attachmentsByLine = await this.mapAttachments(em, companyId, id);
+            const totalPending = lines.reduce(
+                (s, l) => s + Math.max(0, l.quantity - (progress.qty.get(l.id) ?? 0)),
+                0,
+            );
+
+            // Traspaso entre órdenes: este vale puede ser el retorno de la donante o la salida a la receptora
+            const transferRow = await em.findOne(StockVoucherTransfer, {
+                where: [
+                    { companyId, returnVoucherId: id },
+                    { companyId, issueVoucherId: id },
+                ],
+            });
+            const transferRole: 'FROM' | 'TO' | null = transferRow
+                ? (transferRow.returnVoucherId === id ? 'FROM' : 'TO')
+                : null;
+
+            let transferOrders: Map<number, number> | null = null; // id interno -> número visible
+            if (transferRow) {
+                const trOrders = await em.find(OrderReplica, {
+                    where: { id: In([transferRow.fromOrderId, transferRow.toOrderId]), company_id: companyId },
+                    select: { id: true, order_number: true },
+                });
+                transferOrders = new Map(trOrders.map((o) => [o.id, o.order_number] as [number, number]));
+            }
+
+            const returnState = this.returnState({
+                direction: voucher.direction,
+                isReturnable: reason?.isReturnable ?? false,
+                pending: totalPending,
+                orderId: voucher.orderId ?? null,
+                orderStatusId: order?.status_id ?? null,
+                isTransferIssue: transferRole === 'TO',
+            });
+
+            return {
+                id: voucher.id,
+                code: voucher.code,
+                direction: voucher.direction,
+                reason: reason ? { id: reason.id, code: reason.code, name: reason.name, isReturnable: reason.isReturnable } : null,
+                employee: { id: voucher.employeeId, name: nameById.get(voucher.employeeId) ?? null },
+                createdBy: { id: voucher.createdById, name: nameById.get(voucher.createdById) ?? null },
+                order: voucher.orderId != null
+                    ? {
+                        id: voucher.orderId,
+                        orderNumber: voucher.orderNumber,
+                        statusId: order?.status_id ?? null,
+                        statusName: order?.status_name ?? null,
+                        customerName: order?.customer_name ?? null,
+                    }
+                    : null,
+                originVoucher: originVoucher ? { id: originVoucher.id, code: originVoucher.code } : null,
+                returns: returns.map((r) => ({ id: r.id, code: r.code, createdAt: r.createdAt })),
+                note: voucher.note ?? null,
+                review: reviewRow
+                    ? {
+                        status: reviewRow.status,
+                        autoAccepted: reviewRow.autoAccepted,
+                        reviewedBy: reviewRow.reviewedById ? { id: reviewRow.reviewedById, name: reviewerName } : null,
+                        reviewedAt: reviewRow.reviewedAt,
+                        note: reviewRow.note,
+                        returnVoucherId: reviewRow.returnVoucherId,
+                        photos: reviewPhotos,
+                    }
+                    : null,
+                createdAt: voucher.createdAt,
+                ...returnState,
+                transfer: transferRow
+                    ? {
+                        id: transferRow.id,
+                        role: transferRole as 'FROM' | 'TO',
+                        fromOrderId: transferRow.fromOrderId,
+                        fromOrderNumber: transferOrders?.get(transferRow.fromOrderId) ?? null,
+                        toOrderId: transferRow.toOrderId,
+                        toOrderNumber: transferOrders?.get(transferRow.toOrderId) ?? null,
+                        quantity: transferRow.quantity,
+                    }
+                    : null,
+                lines: lines.map((l) => {
+                    const units = lineUnits.filter((u) => u.lineId === l.id).map((u) => ({
+                        unitId: u.unitId,
+                        serials: serialsByUnit.get(u.unitId) ?? [],
+                        returned: progress.units.get(l.id)?.has(u.unitId) ?? false,
+                    }));
+                    const returned = progress.qty.get(l.id) ?? 0;
+                    return {
+                        id: l.id,
+                        lineNo: l.lineNo,
+                        productId: l.productId,
+                        productSku: productById.get(l.productId)?.sku ?? null,
+                        lotId: l.lotId,
+                        lotCode: lotById.get(l.lotId)?.code ?? null,
+                        quantity: l.quantity,
+                        unitCost: l.unitCost,
+                        salePrice: l.salePrice,
+                        billableInSales: l.billableInSales,
+                        billableInRepairOrders: l.billableInRepairOrders,
+                        originLineId: l.originLineId ?? null,
+                        units,
+                        attachments: attachmentsByLine.get(l.id) ?? [],
+                        ...(voucher.direction === VoucherDirection.OUT
+                            ? { returned, pending: Math.max(0, l.quantity - returned) }
+                            : {}),
+                    };
+                }),
+            };
+        }
 
     /** Movimientos de una orden y su costo neto (salidas − retornos), con el costo congelado en cada línea. */
     async getOrderSummary(companyId: string, orderId: number) {
@@ -973,8 +1068,10 @@ export class StockVouchersService {
         pending: number;
         orderId: number | null;
         orderStatusId: number | null;
+        isTransferIssue?: boolean; // salida que llegó por un traspaso entre órdenes
     }): { canReturn: boolean; returnBlock: string | null } {
         if (p.direction !== VoucherDirection.OUT) return { canReturn: false, returnBlock: 'IS_RETURN' };
+        if (p.isTransferIssue) return { canReturn: false, returnBlock: 'TRANSFER' };
         if (!p.isReturnable) return { canReturn: false, returnBlock: 'NOT_RETURNABLE' };
         if (p.pending <= 0) return { canReturn: false, returnBlock: 'FULLY_RETURNED' };
         if (p.orderId != null) {
@@ -1642,7 +1739,7 @@ export class StockVouchersService {
                     note: `Traspaso a la orden #${receiver.order_number}`,
                     lines: [{ originLineId: line.id, quantity: qty, unitIds }],
                 });
-                const ids1 = await this.createIn(em, ctx, a.input, inReason, inVoucherId, a.hash);
+                const ids1 = await this.createIn(em, ctx, a.input, inReason, inVoucherId, a.hash, { allowTransferOrigin: true });
 
                 // 2) Salida a la orden receptora: mismo lote y mismas unidades
                 const outVoucherId = randomUUID();
