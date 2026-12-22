@@ -28,6 +28,7 @@ import { BillingServicesModule } from './billing-services/billing-services.modul
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
 import { CatalogScraperModule } from './catalog-scraper/catalog-scraper.module';
 import { BillingPaymentChecksModule } from './billing-payment-checks/billing-payment-checks.module';
+import { PartSwapsModule } from './part-swaps/part-swaps.module';
 
 @Module({
   imports: [
@@ -57,7 +58,8 @@ import { BillingPaymentChecksModule } from './billing-payment-checks/billing-pay
     BillingServicesModule,
     DeviceIntakesModule,
     CatalogScraperModule,
-    BillingPaymentChecksModule
+    BillingPaymentChecksModule,
+    PartSwapsModule
   ],
   controllers: [AppController],
   providers: [AppService],
