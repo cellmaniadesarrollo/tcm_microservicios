@@ -29,6 +29,7 @@ import { PrintEndpointsModule } from './print-endpoints/print-endpoints.module';
 import { PurchaseLeadModule } from './purchase-lead/purchase-lead.module';
 import { DevicePurchasesModule } from './device-purchases/device-purchases.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
+import { OrderPartSwapsModule } from './order-part-swaps/order-part-swap.module';
 
 @Module({
   imports: [
@@ -60,6 +61,7 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
     PurchaseLeadModule,
     DevicePurchasesModule,
     DeviceIntakesModule,
+    OrderPartSwapsModule
   ],
   controllers: [AppController],
   providers: [AppService],
