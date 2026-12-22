@@ -18,6 +18,17 @@ const clean = (v: string) => v.trim().toUpperCase();
 // pon aquí el nombre EXACTO que tiene la placa en tu catálogo, en mayúsculas
 const BOARD_NAMES = ['PLACA', 'PLACA BASE', 'TARJETA MADRE'];
 
+// sin tildes ni guiones bajos, para comparar nombres de tipo y estado
+const norm = (v?: string) => (v ?? '')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/_/g, ' ').trim().toUpperCase();
+
+// pon aquí el nombre de tu tipo de orden (sin tildes) y los estados que bloquean
+const BLOCKED_TYPE = 'SERVICIO TECNICO';
+const BLOCKED_STATUSES = ['ENTREGADA'];
+
+const isBlocked = (o: Order) =>
+  norm(o.type?.name).includes(BLOCKED_TYPE) && BLOCKED_STATUSES.includes(norm(o.currentStatus?.name));
+
 const imeisOf = (o: Order) =>
   (o.device?.imeis ?? []).map((i) => i.imei_number).sort().join(' / ') || 'sin IMEI';
 
@@ -108,6 +119,13 @@ export class OrderPartSwapsService {
 
       const a = await this.getOrder(m, dto.orderAId, user);
       const b = await this.getOrder(m, dto.orderBId, user);
+
+      const blocked = [a, b].find(isBlocked);
+      if (blocked) {
+        throw new RpcException(new BadRequestException(
+          `La orden #${blocked.order_number} es de servicio técnico y ya fue entregada`,
+        ));
+      }
 
       const modelA = a.device?.model?.models_id;
       if (!modelA || modelA !== b.device?.model?.models_id) {
@@ -262,11 +280,24 @@ export class OrderPartSwapsService {
   async listByOrder(orderId: number, user: RpcUserContext) {
     await this.getOrder(this.dataSource.manager, orderId, user);
     const base = { company_id: user.companyId, branch_id: user.branchId };
-    return this.dataSource.getRepository(OrderPartSwap).find({
+    const swaps = await this.dataSource.getRepository(OrderPartSwap).find({
       where: [{ ...base, order_a_id: orderId }, { ...base, order_b_id: orderId }],
       relations: ['items'],
       order: { createdAt: 'DESC' },
     });
+    if (!swaps.length) return [];
+
+    // los números salen de aquí porque candidates ya no trae las órdenes bloqueadas
+    const orders = await this.dataSource.getRepository(Order).find({
+      where: { id: In(swaps.flatMap((s) => [s.order_a_id, s.order_b_id])), ...base },
+    });
+    const numberOf = (id: number) => orders.find((o) => Number(o.id) === Number(id))?.order_number;
+
+    return swaps.map((s) => ({
+      ...s,
+      order_a_number: numberOf(s.order_a_id),
+      order_b_number: numberOf(s.order_b_id),
+    }));
   }
 
   async candidates(orderId: number, user: RpcUserContext) {
@@ -281,13 +312,14 @@ export class OrderPartSwapsService {
         branch_id: user.branchId,
         device: { model: { models_id: modelId } },
       },
-      relations: ['currentStatus', 'device', 'device.model', 'device.imeis'],
+      relations: ['currentStatus', 'type', 'customer', 'device', 'device.model', 'device.imeis'],
       order: { entry_date: 'DESC' },
-      take: 50,
     });
+    // se filtra antes de cortar, para no quedarse con menos de 50 disponibles
+    const available = orders.filter((o) => !isBlocked(o)).slice(0, 50);
 
     // la primera es la orden actual, para mostrar su IMEI
-    return [order, ...orders].map((o) => ({
+    return [order, ...available].map((o) => ({
       id: o.id,
       order_number: o.order_number,
       status: o.currentStatus?.name,
