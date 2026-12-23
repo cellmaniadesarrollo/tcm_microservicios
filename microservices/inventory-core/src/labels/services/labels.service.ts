@@ -31,13 +31,19 @@ export class LabelsService {
             if (!labels.has(it.lotId)) throw bad(`Ítem ${i + 1}: el lote no existe`);
         });
 
-        const items: Array<{ lotId: string; cant: number; ok: boolean; message: string }> = [];
+        const items: Array<{ lotId: string; cant: number; ok: boolean; message: string; unknown?: boolean }> = [];
         for (const it of input.items) {
             try {
                 await this.printer.send(input.printer, { ...labels.get(it.lotId)!, cant: it.cant });
                 items.push({ lotId: it.lotId, cant: it.cant, ok: true, message: SENT_MESSAGE });
             } catch (e: any) {
-                items.push({ lotId: it.lotId, cant: it.cant, ok: false, message: e?.message ?? 'No se pudo realizar la impresión.' });
+                items.push({
+                    lotId: it.lotId,
+                    cant: it.cant,
+                    ok: false,
+                    unknown: e?.unknown === true,
+                    message: e?.message ?? 'No se pudo realizar la impresión.',
+                });
             }
         }
         return { ok: items.every((i) => i.ok), printer: input.printer, items };
