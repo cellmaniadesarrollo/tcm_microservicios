@@ -2,6 +2,8 @@
 import { Injectable } from '@nestjs/common';
 import { ShopifySyncServiceClient } from '../../common/microservices/shopify-sync-service-client';
 import { ListShopifyProductsQueryDto } from './dto/list-shopify-products-query.dto';
+import { SearchShopifyProductsQueryDto } from '../dto/search-shopify-products-query.dto';
+import { PublishShopifyProductDto } from './dto/publish-shopify-product.dto';
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
 type Env = 'development' | 'production';
@@ -36,4 +38,24 @@ export class ShopifyProductsGatewayService {
             { companyId: user.companyId, environment, productIds },
         );
     }
+    search(q: SearchShopifyProductsQueryDto, user: UserCtx) {
+        return this.shopify.send('shopifyProducts.search', { ...q, companyId: user.companyId });
+    }
+    formData(productId: string, environment: Env, user: UserCtx) {
+        return this.shopify.send(
+            'shopifyProducts.formData',
+            { companyId: user.companyId, environment, productId },
+            20000,
+        );
+    }
+
+    publishFromForm(productId: string, form: PublishShopifyProductDto, files: unknown[], user: UserCtx) {
+        const { environment, ...rest } = form;
+        return this.shopify.send(
+            'shopifyProducts.publishFromForm',
+            { companyId: user.companyId, userId: user.userId, productId, environment, form: rest, files },
+            90000, // staged uploads + productSet + canales
+        );
+    }
+
 }

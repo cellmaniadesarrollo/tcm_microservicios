@@ -1,4 +1,12 @@
-import { IsBoolean, IsIn, IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import {
+    IsArray,
+    IsBoolean,
+    IsIn,
+    IsOptional,
+    IsString,
+    Matches,
+    MinLength,
+} from 'class-validator';
 
 export class UpsertShopifyCredentialGatewayDto {
     @IsIn(['development', 'production'])
@@ -15,5 +23,11 @@ export class UpsertShopifyCredentialGatewayDto {
     @IsOptional() @IsString() @MinLength(10) adminAccessToken?: string;
     @IsOptional() @IsString() @MinLength(10) webhookSecret?: string;
     @IsOptional() @IsString() @MinLength(10) storefrontToken?: string;
+
+    @IsOptional()
+    @IsArray()
+    @IsString({ each: true })
+    manualGatewayNames?: string[];
+
     @IsOptional() @IsBoolean() isActive?: boolean;
 }

@@ -26,7 +26,8 @@ const INSERT_COLUMNS = [
     'color_name',
     'quality_id',
     'quality_name',
-    'model_ids',
+    'models',
+    'specs',
     'status',
     'defaults',
     'created_at',
@@ -49,10 +50,10 @@ export class ProductsReplicaService {
     ) { }
 
     /**
-     * Upsert idempotente. Solo pisa una fila si el evento NO es más viejo que lo guardado
-     * (`updated_at <= EXCLUDED.updated_at`). Con `<=` un reenvío del mismo estado vuelve a aplicarse
-     * (corrige nombres de catálogo cambiados sin que cambie updatedAt).
-     * Devuelve cuántas filas distintas se procesaron.
+- Upsert idempotente. Solo pisa una fila si el evento NO es más viejo que lo guardado
+- `updated_at <= EXCLUDED.updated_at`). Con `<=` un reenvío del mismo estado vuelve a aplicarse
+- (corrige nombres de catálogo cambiados sin que cambie updatedAt).
+- Devuelve cuántas filas distintas se procesaron.
      */
     async upsertMany(items: ProductSnapshot[]): Promise<number> {
         const byId = new Map<string, ProductSnapshot>();
@@ -107,7 +108,8 @@ export class ProductsReplicaService {
                         s.colorName ?? null,
                         s.qualityId ?? null,
                         s.qualityName ?? null,
-                        s.modelIds ?? [],
+                        JSON.stringify(s.models ?? []),
+                        JSON.stringify(s.specs ?? []),
                         s.status,
                         s.defaults ?? {},
                         new Date(s.createdAt),

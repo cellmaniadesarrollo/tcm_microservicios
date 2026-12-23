@@ -33,6 +33,7 @@ async function bootstrap() {
       trustProxy: true,
       bodyLimit: 50 * 1024 * 1024,
     }),
+    { rawBody: true },
   );
 
   // Multipart (subida de archivos)
