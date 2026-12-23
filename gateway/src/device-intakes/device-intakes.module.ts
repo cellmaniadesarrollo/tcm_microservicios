@@ -9,5 +9,6 @@ import { AuthModule } from '../common/auth/auth.module';
   imports: [InventoryCoreModule, OrdersModule, AuthModule],
   controllers: [DeviceIntakesController],
   providers: [DeviceIntakesGatewayService],
+  exports: [DeviceIntakesGatewayService],
 })
 export class DeviceIntakesModule { }
