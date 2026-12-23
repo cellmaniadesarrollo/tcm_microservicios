@@ -3,7 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { LabelPayload, PrinterType } from '../types/labels.types';
 
 /** Error con mensaje ya apto para el usuario (en español). */
-class PrinterError extends Error { }
+class PrinterError extends Error {
+    constructor(message: string, readonly unknown = false) {
+        super(message);
+    }
+}
 
 /** El resultado se decide solo por el código HTTP; el cuerpo de la respuesta se ignora. */
 function messageForStatus(status: number): string {
@@ -63,13 +67,18 @@ export class PrinterClient {
             if (!res.ok) {
                 // Solo el código: la URL de la Zebra lleva el token
                 this.logger.warn(`Impresión rechazada (${printer}): HTTP ${res.status}`);
-                throw new PrinterError(messageForStatus(res.status));
+                throw new PrinterError(messageForStatus(res.status), res.status === 504);
             }
         } catch (e: any) {
             if (e instanceof PrinterError) throw e;
-            if (e?.name === 'AbortError') throw new PrinterError('Tiempo de espera agotado.');
-            this.logger.warn(`Fallo de red al imprimir (${printer}): ${e?.cause?.code ?? e?.name ?? 'desconocido'}`);
-            throw new PrinterError('No se pudo conectar con la impresora.');
+            if (e?.name === 'AbortError') {
+                throw new PrinterError('Tiempo de espera agotado.', true);
+            }
+            const notSent = ['ECONNREFUSED', 'ENOTFOUND'].includes(e?.cause?.code);
+            this.logger.warn(
+                `Fallo de red al imprimir (${printer}): ${e?.cause?.code ?? e?.name ?? 'desconocido'}`,
+            );
+            throw new PrinterError('No se pudo conectar con la impresora.', !notSent);
         } finally {
             clearTimeout(timer);
         }

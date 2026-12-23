@@ -9,6 +9,7 @@ import { DeviceIntakesGatewayService } from './device-intakes.service';
 import { parseMultipartRequest } from '../common/helpers/multipart-request.helper';
 import { prepareDeviceIntakePhoto } from './helpers/device-intake-photo.helper';
 import { FastifyRequest } from 'fastify';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 
 @Controller('device-intakes')
 @Auth()
@@ -49,5 +50,14 @@ export class DeviceIntakesController {
   @Post('sold-status')
   soldStatus(@Body() dto: DeviceIntakeSoldStatusGatewayDto, @User() user: any) {
     return this.service.soldStatus(dto.orderIds, this.ctx(user));
+  }
+
+  @Get('by-sku')
+  findBySku(
+    @Query('sku') sku: string,
+    @Query('lotCode') lotCode: string | undefined,
+    @User() user: any,
+  ) {
+    return this.service.findBySku(sku?.trim() ?? '', Number(lotCode) || undefined, this.ctx(user));
   }
 }

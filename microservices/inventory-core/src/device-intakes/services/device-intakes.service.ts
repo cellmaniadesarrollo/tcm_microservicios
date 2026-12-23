@@ -20,6 +20,8 @@ import { DeviceIntakeStockService } from './device-intake-stock.service';
 import { IntakeProductResolver } from './intake-product-resolver.service';
 import { IntakeSupplierService } from './intake-supplier.service';
 import { normalizeSpecs } from '../../products/helpers/product-spec.helpers';
+import { TrackingMode } from '../../products/enums/product.enums'; // CAMBIO
+import { Receipt } from '../../receipts/entities/receipt.entity';
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const conflict = (m: string) => new RpcException(new ConflictException(m));
@@ -28,7 +30,9 @@ const conflict = (m: string) => new RpcException(new ConflictException(m));
 export interface CreatedIntakeItem {
     productNameId: string;
     productId: string;
+    sku: string;
     lotId: string;
+    lotCode: number;
 }
 
 @Injectable()
@@ -53,7 +57,7 @@ export class DeviceIntakesService {
         const { clientRequestId, ...content } = dto;
         const hash = createHash('sha256').update(JSON.stringify(content)).digest('hex');
 
-        // CAMBIO: todos los IMEI del equipo (1 o 2), normalizados y sin repetidos
+        // Todos los IMEI del equipo (1 o 2), normalizados y sin repetidos
         const imeis = [
             ...new Set(
                 (purchase.imeis?.length ? purchase.imeis : [purchase.imei])
@@ -81,7 +85,9 @@ export class DeviceIntakesService {
                     .map((i) => ({
                         productNameId: i.productNameId,
                         productId: i.productId,
+                        sku: i.sku,
                         lotId: i.lotId,
+                        lotCode: i.lotCode,
                     })) as CreatedIntakeItem[],
             };
         }
@@ -129,7 +135,7 @@ export class DeviceIntakesService {
             }
         } else {
             if (!good.length) throw bad('Marca al menos un componente en buen estado');
-            if (stockable.some((p) => p.c.value <= 0)) throw bad('Cada parte buena necesita valor');
+            if (stockable.some((p) => p.c.value < 0)) throw bad('Cada parte buena necesita un valor mayor o igual a 0');
         }
 
         const enteredCents = dto.mode === IntakeMode.FULL
@@ -149,6 +155,8 @@ export class DeviceIntakesService {
                 conditionId: dto.deviceConditionId,
                 basePrice: dto.totalValue!,
                 specs: normalizeSpecs(dto.deviceSpecs).filter((s) => s.value !== null),
+                // CAMBIO: el equipo completo siempre entra serializado (lleva IMEI)
+                trackingMode: TrackingMode.SERIAL as TrackingMode | undefined,
             }]
             : stockable.map((p) => ({
                 productNameId: p.cat.productNameId,
@@ -202,8 +210,8 @@ export class DeviceIntakesService {
                     orderId: dto.orderId,
                     devicePurchaseId: null, // se paga después en inventario
                     deviceId: purchase.deviceId,
-                    imei: imeis[0],   // CAMBIO: primer IMEI (compatibilidad)
-                    imeis,            // CAMBIO: todos los IMEI
+                    imei: imeis[0],   // primer IMEI (compatibilidad)
+                    imeis,            // todos los IMEI
                     imeiStatus: dto.imeiStatus,
                     mode: dto.mode,
                     purchaseAmount: null,
@@ -224,7 +232,7 @@ export class DeviceIntakesService {
                         quantity: 1,
                         unitCost: dto.totalValue!,
                         percentage: undefined as number | undefined,
-                        serials: imeis as string[] | undefined, // CAMBIO: era serial: purchase.imei
+                        serials: imeis as string[] | undefined,
                         photoKey: undefined as string | undefined,
                     }]
                     : stockable.map((p) => ({
@@ -235,7 +243,7 @@ export class DeviceIntakesService {
                         quantity: 1,
                         unitCost: p.c.value,
                         percentage: p.c.percentage as number | undefined,
-                        serials: undefined as string[] | undefined, // CAMBIO
+                        serials: undefined as string[] | undefined,
                         photoKey: p.c.photoKey as string | undefined,
                     }));
 
@@ -254,7 +262,7 @@ export class DeviceIntakesService {
                             productId: e.productId,
                             quantity: e.quantity,
                             unitCost: e.unitCost,
-                            serials: e.serials, // CAMBIO: antes serial: e.serial (el stock service lee "serials")
+                            serials: e.serials,
                         })),
                     })
                     : null;
@@ -271,7 +279,9 @@ export class DeviceIntakesService {
                         value: e.unitCost.toFixed(2),
                         percentage: e.percentage != null ? e.percentage.toFixed(2) : null,
                         productId: r.productId,
+                        sku: r.sku,
                         lotId: r.lotId,
+                        lotCode: r.lotCode,
                         stockUnitId: r.unitId ?? null,
                         photoKey: e.photoKey ?? null,
                     };
@@ -280,7 +290,13 @@ export class DeviceIntakesService {
                 // Lotes creados, para que el frontend asigne cada pieza a una orden
                 createdItems = entries.map((e) => {
                     const r = byRef.get(e.lineRef)!;
-                    return { productNameId: e.productNameId, productId: r.productId, lotId: r.lotId };
+                    return {
+                        productNameId: e.productNameId,
+                        productId: r.productId,
+                        sku: r.sku,
+                        lotId: r.lotId,
+                        lotCode: r.lotCode,
+                    };
                 });
 
                 // Fotos de piezas con stock: se copian al producto después del commit
@@ -365,6 +381,21 @@ export class DeviceIntakesService {
             })),
         );
         return { ...intake, items: withPhotos };
+    }
+
+    /** Órdenes cuyo ingreso creó el lote con ese SKU (lo que viene en la etiqueta). */
+    async findBySku(companyId: string, sku: string, lotCode?: number) {
+        const qb = this.dataSource
+            .createQueryBuilder(DeviceIntakeItem, 'i')
+            .innerJoin(DeviceIntake, 'd', 'd.id = i.intakeId')
+            .innerJoin(Receipt, 'r', 'r.id = d.receiptId')
+            .select('r.documentNumber', 'documentNumber')
+            .where('d.companyId = :companyId AND i.sku = :sku', { companyId, sku })
+            .orderBy('d.createdAt', 'DESC');
+        if (lotCode) qb.andWhere('i.lotCode = :lotCode', { lotCode });
+
+        const rows = await qb.getRawMany<{ documentNumber: string }>();
+        return rows.map((r) => ({ orderNumber: Number(r.documentNumber.replace('ORD-', '')) }));
     }
 
     async listComponents(companyId: string, deviceTypeId?: number | string) {

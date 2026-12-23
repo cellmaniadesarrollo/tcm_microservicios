@@ -4,11 +4,14 @@ const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false });
 const list = (v: any): any[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const num = (v: any) => Number(v ?? 0);
 
-// NUEVO
 const norm = (s?: string | null) => (s ?? '').trim().toUpperCase().replace(/[\s_-]+/g, ' ');
-const OPEN_BOX: Record<string, string> = {
+
+// Calidad del producto -> condición de garantía.
+// ORIGINAL (accesorios) NO está aquí: no genera garantía.
+const WARRANTY: Record<string, string> = {
     'OPEN BOX': 'OPEN_BOX',
     'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
+    'ORIGINAL CELL': 'ORIGINAL_CELL',
 };
 
 const IVA: Record<string, string> = {
@@ -43,12 +46,18 @@ function fmtDateTime(v?: string | Date): string {
     return isNaN(d.getTime()) ? String(v) : d.toLocaleString('sv-SE', { timeZone: 'America/Guayaquil' });
 }
 
+export interface PrintExtra {
+    qualityByCode?: Record<string, string>;
+    sellerName?: string;
+    sellerIdentification?: string;
+}
+
 /** Convierte la factura autorizada al cuerpo que espera POST /api/print del servidor de impresión. */
 export function buildPrintPayload(
     xml: string,
     authorizedAt?: string | Date,
-    format: 'FULL' | 'MINIMAL' = 'FULL',
-    extra?: { qualityByCode?: Record<string, string>; sellerName?: string }, // NUEVO
+    format: 'FULL' | 'MINIMAL' | 'WARRANTY' = 'FULL',
+    extra?: PrintExtra,
 ) {
     const parsed = parser.parse(decode(xml));
     const root = parsed.factura;
@@ -62,7 +71,6 @@ export function buildPrintPayload(
     const ivaRate = impuestosIva.find((i: any) => num(i.valor) > 0) ?? impuestosIva[0];
     const pago = list(info.pagos?.pago)[0];
 
-    // NUEVO
     const items = list(root.detalles?.detalle).map((d: any) => ({
         cantidad: num(d.cantidad),
         descripcion: String(d.descripcion ?? ''),
@@ -71,12 +79,13 @@ export function buildPrintPayload(
         total: num(d.precioTotalSinImpuesto),
     }));
 
-    // NUEVO
-    const openBox = items.flatMap((i) => {
-        const c = i.sku ? OPEN_BOX[norm(extra?.qualityByCode?.[i.sku])] : undefined;
+    const warrantyItems = items.flatMap((i) => {
+        const c = i.sku ? WARRANTY[norm(extra?.qualityByCode?.[i.sku])] : undefined;
         return c ? [{ descripcion: i.descripcion, total: i.total, condicion: c }] : [];
     });
-    const numero = `${t.estab}-${t.ptoEmi}-${t.secuencial}`; // NUEVO
+    const hasCell = warrantyItems.some((w) => w.condicion === 'ORIGINAL_CELL');
+    const hasBox = warrantyItems.some((w) => w.condicion !== 'ORIGINAL_CELL');
+    const numero = `${t.estab}-${t.ptoEmi}-${t.secuencial}`;
 
     return {
         tipo_documento: 'FACTURA',
@@ -96,23 +105,22 @@ export function buildPrintPayload(
         clave_acceso: t.claveAcceso,
         cliente_nombre: info.razonSocialComprador,
         cliente_identificacion: info.identificacionComprador,
-        items, // CAMBIO: antes era el .map en línea
+        items,
         subtotal: num(info.totalSinImpuestos),
         iva,
         iva_porcentaje: IVA[ivaRate?.codigoPorcentaje] ?? '',
         total: num(info.importeTotal),
         forma_pago: PAYMENTS[pago?.formaPago] ?? 'SIN UTILIZACION DEL SISTEMA FINANCIERO',
-        // NUEVO
-        garantia: openBox.length && format !== 'MINIMAL'
+        garantia: warrantyItems.length && format !== 'MINIMAL'
             ? {
-                tipo: 'OPEN_BOX',
-                items: openBox,
+                tipo: hasCell && hasBox ? 'MIXED' : hasCell ? 'ORIGINAL_CELL' : 'OPEN_BOX',
+                items: warrantyItems,
                 numero,
                 fecha: info.fechaEmision,
                 cliente_nombre: info.razonSocialComprador,
                 cliente_identificacion: info.identificacionComprador ?? null,
                 vendedor_nombre: extra?.sellerName ?? null,
-                vendedor_identificacion: null,
+                vendedor_identificacion: extra?.sellerIdentification ?? null,
             }
             : null,
     };

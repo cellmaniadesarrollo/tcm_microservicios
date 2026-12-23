@@ -60,4 +60,26 @@ export class ListStockVouchersQueryDto {
     @Transform(({ value }) => value === true || value === 'true')
     @IsBoolean()
     includeFilters?: boolean;
+
+    @IsOptional()
+    @IsIn(['PENDING', 'ACCEPTED', 'REJECTED'], { message: 'El estado de revisión no es válido' })
+    reviewStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+    /** Solo revisiones autoaceptadas que el encargado aún no ha visto. */
+    @IsOptional()
+    @Transform(({ value }) => value === true || value === 'true')
+    @IsBoolean()
+    autoUnseen?: boolean;
+
+    /** Solo vales que forman parte de un traspaso entre órdenes. */
+    @IsOptional()
+    @Transform(({ value }) => value === true || value === 'true')
+    @IsBoolean()
+    transferOnly?: boolean;
+
+    /** Solo vales con solicitudes de cancelación pendientes. */
+    @IsOptional()
+    @Transform(({ value }) => value === true || value === 'true')
+    @IsBoolean()
+    cancelPending?: boolean;
 }

@@ -1,5 +1,5 @@
 import { Controller, HttpException, InternalServerErrorException, Logger } from '@nestjs/common';
-import { MessagePattern, RpcException } from '@nestjs/microservices';
+import { MessagePattern, Payload, RpcException } from '@nestjs/microservices';
 import { BadRequestException } from '@nestjs/common';
 import { StockVouchersService } from './stock-vouchers.service';
 
@@ -68,6 +68,28 @@ export class StockVouchersController {
     });
   }
 
+  @MessagePattern({ cmd: 'review_stock_voucher' })
+  review(data: any) {
+    return this.run('review', async () => {
+      const { companyId, userId } = this.ctx(data);
+      return this.service.review(
+        this.uuid(data?.id, 'El vale'),
+        data?.dto,
+        companyId,
+        userId,
+        data?.files ?? {},
+      );
+    });
+  }
+
+  @MessagePattern({ cmd: 'mark_stock_voucher_auto_seen' })
+  markAutoSeen(data: any) {
+    return this.run('auto_seen', async () => {
+      const { companyId } = this.ctx(data);
+      return this.service.markAutoSeen(companyId, data?.ids ?? []);
+    });
+  }
+
   @MessagePattern({ cmd: 'get_order_stock_summary' })
   orderSummary(data: any) {
     return this.run('order_summary', async () => {
@@ -99,5 +121,21 @@ export class StockVouchersController {
     });
   }
 
+  @MessagePattern({ cmd: 'search_stock_voucher_donors' })
+  donors(data: any) {
+    return this.run('donors', async () => {
+      const { companyId } = this.ctx(data);
+      const orderId = Number(data?.orderId);
+      if (!Number.isInteger(orderId) || orderId <= 0) throw bad('La orden no es válida');
+      return this.service.searchDonors(companyId, orderId, data?.q);
+    });
+  }
 
+  @MessagePattern({ cmd: 'transfer_stock_voucher_between_orders' })
+  transfer(data: any) {
+    return this.run('transfer', async () => {
+      const { companyId, userId } = this.ctx(data);
+      return this.service.transferBetweenOrders(data?.dto, companyId, userId);
+    });
+  }
 }

@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { RpcException } from '@nestjs/microservices';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { OrderReplica } from './entities/order-replica.entity';
 import { toDeviceColumns, toOrderReplica } from './mappers/order-replica.mapper';
 import { ORDER_STATUSES_BLOCK_ISSUE } from '../stock-vouchers/enums/stock-voucher.enums';
@@ -35,6 +35,8 @@ const UPSERT_COLUMNS = [
     'source_updated_at',
 ];
 
+const DELIVERED_STATUS_ID = 8; // ENTREGADA
+
 @Injectable()
 export class OrdersRelayService {
     private readonly logger = new Logger(OrdersRelayService.name);
@@ -42,6 +44,8 @@ export class OrdersRelayService {
     constructor(
         @InjectRepository(OrderReplica)
         private readonly orderRepo: Repository<OrderReplica>,
+        @InjectDataSource()
+        private readonly dataSource: DataSource,
     ) { }
 
     // ── Checkpoint para el sync incremental ──────────────────────
@@ -72,6 +76,7 @@ export class OrdersRelayService {
     // ── Kafka: order.created ─────────────────────────────────────
     async syncOrder(data: any): Promise<void> {
         await this.upsertMany([toOrderReplica(data)]);
+        await this.autoAcceptDelivered([data.id]);
         this.logger.log(`🧾 Order ${data.id} (#${data.order_number}) sincronizada`);
     }
 
@@ -105,6 +110,8 @@ export class OrdersRelayService {
             }
         }
 
+        await this.autoAcceptDelivered(rows.map((r) => r.id));
+
         this.logger.log(`✅ Sync órdenes | recibidas: ${orders.length} | procesadas: ${ok}/${rows.length}`);
     }
 
@@ -137,6 +144,8 @@ export class OrdersRelayService {
                         `Orden ${orderId} no actualizada (no existe aún o evento atrasado)`,
                     );
                 }
+
+                await this.autoAcceptDelivered([orderId]);
                 break;
             }
 
@@ -227,5 +236,33 @@ export class OrdersRelayService {
             status: { id: o.status_id, name: o.status_name },
             canIssue: !blocked.includes(o.status_id),
         }));
+    }
+
+    // ── Autoaceptar revisiones de órdenes entregadas ─────────────
+    // Lee el estado desde la réplica: un evento atrasado no acepta nada por error.
+    private async autoAcceptDelivered(orderIds: number[]): Promise<void> {
+        if (!orderIds.length) return;
+
+        try {
+            await this.dataSource.query(
+                `UPDATE stock_voucher_reviews r
+                    SET status = 'ACCEPTED',
+                        reviewed_at = now(),
+                        reviewed_by_id = NULL,
+                        auto_accepted = true,
+                        auto_seen = false,
+                        note = COALESCE(r.note, 'Aceptada automáticamente: la orden fue entregada')
+                FROM stock_vouchers v
+                JOIN orders_replica o
+                    ON o.id = v.order_id AND o.company_id = v.company_id::text
+                WHERE v.id = r.voucher_id
+                    AND r.status = 'PENDING'
+                    AND o.id = ANY($1::int[])
+                    AND o.status_id = $2`,
+                [orderIds, DELIVERED_STATUS_ID],
+            );
+        } catch (err: any) {
+            this.logger.error(`❌ Autoaceptación falló | órdenes: ${orderIds.length} | ${err.message}`);
+        }
     }
 } 

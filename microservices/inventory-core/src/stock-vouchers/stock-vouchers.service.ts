@@ -29,8 +29,9 @@ import { StockUnit } from '../stock/entities/stock-unit.entity';
 import { OutboxService } from '../outbox/services/outbox.service';
 import { INVENTORY_CORE_ORIGIN, SPARE_EVENTS, SPARE_TOPICS } from '../outbox/constants/outbox-topics';
 import { SpareCancellationsService } from '../spare-cancellations/services/spare-cancellations.service';
-
-
+import { StockVoucherReview } from './entities/stock-voucher-review.entity';
+import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
+import { StockVoucherTransfer } from './entities/stock-voucher-transfer.entity';
 // Filtros fijos del selector de lotes. Para sumar otros, agrégalos aquí.
 
 // PRUEBAS: sin filtros, se listan todos los lotes con stock.
@@ -90,6 +91,7 @@ interface VoucherInput {
     originVoucherId?: string; // retornos
     note?: string;
     lines: VoucherLineInput[];
+    needsReview?: boolean;
 }
 
 interface Ctx { companyId: string; userId: string }
@@ -311,6 +313,10 @@ export class StockVouchersService {
 
         await this.insertLineUnits(em, input.lines.map((l, i) => ({ lineId: lineIds[i], unitIds: l.unitIds })));
 
+        if (order && input.needsReview) {
+            await em.insert(StockVoucherReview, { voucherId, companyId, status: 'PENDING' });
+        }
+
         // Salida vinculada a una orden: se encola un SPARE_ASSIGNED por línea (misma transacción)
         if (!order) return [];
         return this.enqueueSpareAssigned(em, {
@@ -324,6 +330,7 @@ export class StockVouchersService {
 
     private async createIn(
         em: EntityManager, ctx: Ctx, input: VoucherInput, reason: StockMovementReason, voucherId: string, hash: string,
+        opts: { allowTransferOrigin?: boolean } = {},
     ): Promise<string[]> {
         const { companyId, userId } = ctx;
 
@@ -333,6 +340,16 @@ export class StockVouchersService {
             where: { id: input.originVoucherId, companyId, direction: VoucherDirection.OUT },
         });
         if (!origin) throw bad('El vale de salida original no existe');
+
+            // Una salida que llegó por traspaso no se retorna a bodega (solo se puede volver a traspasar)
+        if (!opts.allowTransferOrigin) {
+            const isTransferIssue = await em.exists(StockVoucherTransfer, {
+                where: { companyId, issueVoucherId: origin.id },
+            });
+            if (isTransferIssue) {
+                throw bad('Este movimiento viene de un traspaso entre órdenes y no se puede retornar');
+            }
+        }
 
         const originReason = await em.findOne(StockMovementReason, { where: { id: origin.reasonId, companyId } });
         if (!originReason?.isReturnable) {
@@ -569,6 +586,9 @@ export class StockVouchersService {
             .innerJoin(StockMovementReason, 'r', 'r.id = v.reason_id')
             .leftJoin(UserEmployeeCache, 'e', 'e.id = v.employee_id')
             .leftJoin(OrderReplica, 'o', 'o.id = v.order_id AND o.company_id = v.company_id::text')
+            .leftJoin(StockVoucherReview, 'rv', 'rv.voucher_id = v.id')
+            .leftJoin(StockVoucherTransfer, 'tin', 'tin.return_voucher_id = v.id AND tin.company_id = v.company_id')
+            .leftJoin(StockVoucherTransfer, 'tout', 'tout.issue_voucher_id = v.id AND tout.company_id = v.company_id')
             .where('v.company_id = :companyId', { companyId });
 
         if (query.direction) {
@@ -590,6 +610,30 @@ export class StockVouchersService {
             if (!DATE_RE.test(String(query.to))) throw bad('La fecha "hasta" debe ser AAAA-MM-DD');
             qb.andWhere(`(v.created_at AT TIME ZONE 'America/Guayaquil')::date <= :to`, { to: query.to });
         }
+        if (query.reviewStatus) {
+            if (!['PENDING', 'ACCEPTED', 'REJECTED'].includes(query.reviewStatus)) throw bad('El estado de revisión no es válido');
+            qb.andWhere('rv.status = :reviewStatus', { reviewStatus: query.reviewStatus });
+        }
+        if (query.autoUnseen === true || query.autoUnseen === 'true') {
+            qb.andWhere('rv.auto_accepted = true AND rv.auto_seen = false');
+        }
+
+        // Solo traspasos
+        if (query.transferOnly === true || query.transferOnly === 'true') {
+            qb.andWhere('(tin.id IS NOT NULL OR tout.id IS NOT NULL)');
+        }
+
+        // Solo vales con solicitudes de cancelación pendientes
+        if (query.cancelPending === true || query.cancelPending === 'true') {
+            qb.andWhere(
+                `EXISTS (SELECT 1
+                           FROM spare_cancellation_requests c
+                           JOIN stock_voucher_lines cl ON cl.id::text = c.movement_id
+                          WHERE cl.voucher_id = v.id
+                            AND c.company_id = v.company_id
+                            AND c.status = 'PENDING')`,
+            );
+        }
 
         const search = String(query.search ?? '').trim();
         if (search) {
@@ -610,6 +654,11 @@ export class StockVouchersService {
             .clone()
             .leftJoin(UserEmployeeCache, 'cb', 'cb.id = v.created_by_id')
             .leftJoin(StockVoucher, 'ov', 'ov.id = v.origin_voucher_id')
+            .leftJoin(
+                OrderReplica,
+                'o2',
+                'o2.id = COALESCE(tin.to_order_id, tout.from_order_id) AND o2.company_id = v.company_id::text',
+            )
             .select('v.id', 'id')
             .addSelect('v.code', 'code')
             .addSelect('v.direction', 'direction')
@@ -638,8 +687,31 @@ export class StockVouchersService {
                    WHERE ol.voucher_id = v.id)`,
                 'returnedQuantity',
             )
-            .addSelect('(SELECT COUNT(*)::int FROM stock_vouchers rv WHERE rv.origin_voucher_id = v.id)', 'returnCount')
+            .addSelect('(SELECT COUNT(*)::int FROM stock_vouchers rv2 WHERE rv2.origin_voucher_id = v.id)', 'returnCount')
             .addSelect('(SELECT COUNT(*)::int FROM stock_voucher_attachments a WHERE a.voucher_id = v.id)', 'photoCount')
+            .leftJoin(UserEmployeeCache, 'rb', 'rb.id = rv.reviewed_by_id')
+            .addSelect('rv.status', 'reviewStatus')
+            .addSelect('rv.reviewed_at', 'reviewedAt')
+            .addSelect('rv.reviewed_by_id', 'reviewedById')
+            .addSelect(`(rb.first_name || ' ' || rb.last_name)`, 'reviewedByName')
+            .addSelect('rv.note', 'reviewNote')
+            .addSelect('rv.auto_accepted', 'autoAccepted')
+            .addSelect('COALESCE(tin.id, tout.id)', 'transferId')
+            .addSelect(
+                `CASE WHEN tin.id IS NOT NULL THEN 'FROM' WHEN tout.id IS NOT NULL THEN 'TO' END`,
+                'transferRole',
+            )
+            .addSelect('COALESCE(tin.to_order_id, tout.from_order_id)', 'transferOtherOrderId')
+            .addSelect('o2.order_number', 'transferOtherOrderNumber')
+            .addSelect(
+                `(SELECT COUNT(*)::int
+                    FROM spare_cancellation_requests c
+                    JOIN stock_voucher_lines cl ON cl.id::text = c.movement_id
+                   WHERE cl.voucher_id = v.id
+                     AND c.company_id = v.company_id
+                     AND c.status = 'PENDING')`,
+                'pendingCancellations',
+            )
             .orderBy(sortCol, dir)
             .addOrderBy('v.id', 'ASC')
             .offset((page - 1) * limit)
@@ -654,6 +726,7 @@ export class StockVouchersService {
             const pendingQuantity = isOut ? Math.max(0, totalQuantity - Number(r.returnedQuantity)) : null;
             const orderId = r.orderId != null ? Number(r.orderId) : null;
             const orderStatusId = r.orderStatusId != null ? Number(r.orderStatusId) : null;
+            const transferRole = (r.transferRole as 'FROM' | 'TO' | null) ?? null;
 
             const { canReturn, returnBlock } = this.returnState({
                 direction,
@@ -661,6 +734,7 @@ export class StockVouchersService {
                 pending: pendingQuantity ?? 0,
                 orderId,
                 orderStatusId,
+                isTransferIssue: transferRole === 'TO',
             });
 
             let returnStatus: 'NONE' | 'PARTIAL' | 'FULL' | null = null;
@@ -701,7 +775,25 @@ export class StockVouchersService {
                 photoCount: Number(r.photoCount),
                 canReturn,
                 returnBlock,
+                transfer: r.transferId
+                    ? {
+                        id: r.transferId as string,
+                        role: transferRole as 'FROM' | 'TO',
+                        otherOrderId: r.transferOtherOrderId != null ? Number(r.transferOtherOrderId) : null,
+                        otherOrderNumber: r.transferOtherOrderNumber != null ? Number(r.transferOtherOrderNumber) : null,
+                    }
+                    : null,
+                pendingCancellations: Number(r.pendingCancellations ?? 0),
                 createdAt: r.createdAt as Date,
+                review: r.reviewStatus
+                    ? {
+                        status: r.reviewStatus as string,
+                        autoAccepted: !!r.autoAccepted,
+                        reviewedBy: r.reviewedById ? { id: r.reviewedById as string, name: (r.reviewedByName as string) ?? null } : null,
+                        reviewedAt: (r.reviewedAt as Date) ?? null,
+                        note: (r.reviewNote as string) ?? null,
+                    }
+                    : null,
             };
         });
 
@@ -764,6 +856,32 @@ export class StockVouchersService {
         });
         const nameById = new Map(users.map((u) => [u.id, `${u.first_name} ${u.last_name}`.trim()] as [string, string]));
 
+        const reviewRow = await em.findOne(StockVoucherReview, { where: { voucherId: id, companyId } });
+        let reviewerName: string | null = null;
+        if (reviewRow?.reviewedById) {
+            const rb = await em.findOne(UserEmployeeCache, {
+                where: { id: reviewRow.reviewedById },
+                select: { id: true, first_name: true, last_name: true },
+            });
+            reviewerName = rb ? `${rb.first_name} ${rb.last_name}`.trim() : null;
+        }
+
+        const reviewPhotoRows = reviewRow
+            ? await em.find(StockVoucherReviewAttachment, {
+                where: { voucherId: id, companyId },
+                order: { sortOrder: 'ASC' },
+            })
+            : [];
+        const reviewPhotos = await Promise.all(
+            reviewPhotoRows.map(async (a) => ({
+                id: a.id,
+                originalName: a.originalName,
+                mimeType: a.mimeType,
+                sizeBytes: a.sizeBytes,
+                url: await this.s3.getPresignedUrl(a.fileKey),
+            })),
+        );
+
         // Vales relacionados
         const [returns, originVoucher] = await Promise.all([
             voucher.direction === VoucherDirection.OUT
@@ -783,68 +901,113 @@ export class StockVouchersService {
             ? await em.findOne(OrderReplica, { where: { id: voucher.orderId, company_id: companyId } })
             : null;
 
-        const attachmentsByLine = await this.mapAttachments(em, companyId, id);
-        const totalPending = lines.reduce(
-            (s, l) => s + Math.max(0, l.quantity - (progress.qty.get(l.id) ?? 0)),
-            0,
-        );
-        const returnState = this.returnState({
-            direction: voucher.direction,
-            isReturnable: reason?.isReturnable ?? false,
-            pending: totalPending,
-            orderId: voucher.orderId ?? null,
-            orderStatusId: order?.status_id ?? null,
-        });
-        return {
-            id: voucher.id,
-            code: voucher.code,
-            direction: voucher.direction,
-            reason: reason ? { id: reason.id, code: reason.code, name: reason.name, isReturnable: reason.isReturnable } : null,
-            employee: { id: voucher.employeeId, name: nameById.get(voucher.employeeId) ?? null },
-            createdBy: { id: voucher.createdById, name: nameById.get(voucher.createdById) ?? null },
-            order: voucher.orderId != null
-                ? {
-                    id: voucher.orderId,
-                    orderNumber: voucher.orderNumber,
-                    statusId: order?.status_id ?? null,
-                    statusName: order?.status_name ?? null,
-                    customerName: order?.customer_name ?? null,
-                }
-                : null,
-            originVoucher: originVoucher ? { id: originVoucher.id, code: originVoucher.code } : null,
-            returns: returns.map((r) => ({ id: r.id, code: r.code, createdAt: r.createdAt })),
-            note: voucher.note ?? null,
-            createdAt: voucher.createdAt,
-            ...returnState,
-            lines: lines.map((l) => {
-                const units = lineUnits.filter((u) => u.lineId === l.id).map((u) => ({
-                    unitId: u.unitId,
-                    serials: serialsByUnit.get(u.unitId) ?? [],
-                    returned: progress.units.get(l.id)?.has(u.unitId) ?? false,
-                }));
-                const returned = progress.qty.get(l.id) ?? 0;
-                return {
-                    id: l.id,
-                    lineNo: l.lineNo,
-                    productId: l.productId,
-                    productSku: productById.get(l.productId)?.sku ?? null,
-                    lotId: l.lotId,
-                    lotCode: lotById.get(l.lotId)?.code ?? null,
-                    quantity: l.quantity,
-                    unitCost: l.unitCost,
-                    salePrice: l.salePrice,
-                    billableInSales: l.billableInSales,
-                    billableInRepairOrders: l.billableInRepairOrders,
-                    originLineId: l.originLineId ?? null,
-                    units,
-                    attachments: attachmentsByLine.get(l.id) ?? [],
-                    ...(voucher.direction === VoucherDirection.OUT
-                        ? { returned, pending: Math.max(0, l.quantity - returned) }
-                        : {}),
-                };
-            }),
-        };
-    }
+            const attachmentsByLine = await this.mapAttachments(em, companyId, id);
+            const totalPending = lines.reduce(
+                (s, l) => s + Math.max(0, l.quantity - (progress.qty.get(l.id) ?? 0)),
+                0,
+            );
+
+            // Traspaso entre órdenes: este vale puede ser el retorno de la donante o la salida a la receptora
+            const transferRow = await em.findOne(StockVoucherTransfer, {
+                where: [
+                    { companyId, returnVoucherId: id },
+                    { companyId, issueVoucherId: id },
+                ],
+            });
+            const transferRole: 'FROM' | 'TO' | null = transferRow
+                ? (transferRow.returnVoucherId === id ? 'FROM' : 'TO')
+                : null;
+
+            let transferOrders: Map<number, number> | null = null; // id interno -> número visible
+            if (transferRow) {
+                const trOrders = await em.find(OrderReplica, {
+                    where: { id: In([transferRow.fromOrderId, transferRow.toOrderId]), company_id: companyId },
+                    select: { id: true, order_number: true },
+                });
+                transferOrders = new Map(trOrders.map((o) => [o.id, o.order_number] as [number, number]));
+            }
+
+            const returnState = this.returnState({
+                direction: voucher.direction,
+                isReturnable: reason?.isReturnable ?? false,
+                pending: totalPending,
+                orderId: voucher.orderId ?? null,
+                orderStatusId: order?.status_id ?? null,
+                isTransferIssue: transferRole === 'TO',
+            });
+
+            return {
+                id: voucher.id,
+                code: voucher.code,
+                direction: voucher.direction,
+                reason: reason ? { id: reason.id, code: reason.code, name: reason.name, isReturnable: reason.isReturnable } : null,
+                employee: { id: voucher.employeeId, name: nameById.get(voucher.employeeId) ?? null },
+                createdBy: { id: voucher.createdById, name: nameById.get(voucher.createdById) ?? null },
+                order: voucher.orderId != null
+                    ? {
+                        id: voucher.orderId,
+                        orderNumber: voucher.orderNumber,
+                        statusId: order?.status_id ?? null,
+                        statusName: order?.status_name ?? null,
+                        customerName: order?.customer_name ?? null,
+                    }
+                    : null,
+                originVoucher: originVoucher ? { id: originVoucher.id, code: originVoucher.code } : null,
+                returns: returns.map((r) => ({ id: r.id, code: r.code, createdAt: r.createdAt })),
+                note: voucher.note ?? null,
+                review: reviewRow
+                    ? {
+                        status: reviewRow.status,
+                        autoAccepted: reviewRow.autoAccepted,
+                        reviewedBy: reviewRow.reviewedById ? { id: reviewRow.reviewedById, name: reviewerName } : null,
+                        reviewedAt: reviewRow.reviewedAt,
+                        note: reviewRow.note,
+                        returnVoucherId: reviewRow.returnVoucherId,
+                        photos: reviewPhotos,
+                    }
+                    : null,
+                createdAt: voucher.createdAt,
+                ...returnState,
+                transfer: transferRow
+                    ? {
+                        id: transferRow.id,
+                        role: transferRole as 'FROM' | 'TO',
+                        fromOrderId: transferRow.fromOrderId,
+                        fromOrderNumber: transferOrders?.get(transferRow.fromOrderId) ?? null,
+                        toOrderId: transferRow.toOrderId,
+                        toOrderNumber: transferOrders?.get(transferRow.toOrderId) ?? null,
+                        quantity: transferRow.quantity,
+                    }
+                    : null,
+                lines: lines.map((l) => {
+                    const units = lineUnits.filter((u) => u.lineId === l.id).map((u) => ({
+                        unitId: u.unitId,
+                        serials: serialsByUnit.get(u.unitId) ?? [],
+                        returned: progress.units.get(l.id)?.has(u.unitId) ?? false,
+                    }));
+                    const returned = progress.qty.get(l.id) ?? 0;
+                    return {
+                        id: l.id,
+                        lineNo: l.lineNo,
+                        productId: l.productId,
+                        productSku: productById.get(l.productId)?.sku ?? null,
+                        lotId: l.lotId,
+                        lotCode: lotById.get(l.lotId)?.code ?? null,
+                        quantity: l.quantity,
+                        unitCost: l.unitCost,
+                        salePrice: l.salePrice,
+                        billableInSales: l.billableInSales,
+                        billableInRepairOrders: l.billableInRepairOrders,
+                        originLineId: l.originLineId ?? null,
+                        units,
+                        attachments: attachmentsByLine.get(l.id) ?? [],
+                        ...(voucher.direction === VoucherDirection.OUT
+                            ? { returned, pending: Math.max(0, l.quantity - returned) }
+                            : {}),
+                    };
+                }),
+            };
+        }
 
     /** Movimientos de una orden y su costo neto (salidas − retornos), con el costo congelado en cada línea. */
     async getOrderSummary(companyId: string, orderId: number) {
@@ -905,8 +1068,10 @@ export class StockVouchersService {
         pending: number;
         orderId: number | null;
         orderStatusId: number | null;
+        isTransferIssue?: boolean; // salida que llegó por un traspaso entre órdenes
     }): { canReturn: boolean; returnBlock: string | null } {
         if (p.direction !== VoucherDirection.OUT) return { canReturn: false, returnBlock: 'IS_RETURN' };
+        if (p.isTransferIssue) return { canReturn: false, returnBlock: 'TRANSFER' };
         if (!p.isReturnable) return { canReturn: false, returnBlock: 'NOT_RETURNABLE' };
         if (p.pending <= 0) return { canReturn: false, returnBlock: 'FULLY_RETURNED' };
         if (p.orderId != null) {
@@ -1202,6 +1367,7 @@ export class StockVouchersService {
             originVoucherId: dto.originVoucherId ? asUuid(dto.originVoucherId, 'El vale de origen') : undefined,
             note: note || undefined,
             lines,
+            needsReview: dto.needsReview === true ? true : undefined,
         };
     }
 
@@ -1252,6 +1418,128 @@ export class StockVouchersService {
         );
 
         return this.outbox.enqueue(em, [...events, ...closing]);
+    }
+
+    async review(
+        id: string,
+        dto: any,
+        companyId: string,
+        userId: string,
+        files: StockVoucherFilesPayload = {},
+    ) {
+        const voucherId = asUuid(id, 'El vale');
+        const decision = dto?.decision;
+        if (decision !== 'ACCEPT' && decision !== 'REJECT') throw bad('La decisión no es válida');
+        const note = typeof dto?.note === 'string' ? dto.note.trim() : '';
+        if (note.length > MAX_NOTE) throw bad(`La nota no puede superar ${MAX_NOTE} caracteres`);
+        if (decision === 'REJECT' && !note) throw bad('Indica el motivo del rechazo');
+
+        const em = this.dataSource.manager;
+        const review = await em.findOne(StockVoucherReview, { where: { voucherId, companyId } });
+        if (!review) throw notFound('El vale no tiene revisión');
+        if (review.status !== 'PENDING') throw conflict('El vale ya fue revisado');
+
+        // Fotos opcionales a S3 (lineCount = 1 → solo campo photos_0)
+        const photos = await this.uploadPhotos(companyId, `${voucherId}/review`, files, 1);
+        const cleanup = () => Promise.all(photos.map((p) => this.s3.deleteObject(p.key)));
+
+        try {
+            let returnVoucherId: string | null = null;
+
+            if (decision === 'REJECT') {
+                const reason = await em.findOne(StockMovementReason, {
+                    where: { companyId, code: 'NO_REQUERIDO', status: true },
+                });
+                if (!reason) throw bad('Falta el motivo NO_REQUERIDO');
+
+                const lines = await em.find(StockVoucherLine, { where: { voucherId } });
+                const lineIds = lines.map((l) => l.id);
+                const progress = await this.returnProgress(em, lineIds);
+                const lineUnits = lineIds.length
+                    ? await em.find(StockVoucherLineUnit, { where: { lineId: In(lineIds) } })
+                    : [];
+
+                const retLines = lines
+                    .map((l) => {
+                        const pending = l.quantity - (progress.qty.get(l.id) ?? 0);
+                        const returned = progress.units.get(l.id) ?? new Set<string>();
+                        const unitIds = lineUnits
+                            .filter((u) => u.lineId === l.id && !returned.has(u.unitId))
+                            .map((u) => u.unitId);
+                        return { originLineId: l.id, quantity: pending, unitIds };
+                    })
+                    .filter((l) => l.quantity > 0);
+
+                if (retLines.length) {
+                    const ret = await this.create(
+                        {
+                            clientRequestId: this.reviewRequestId(voucherId), // determinista: un reintento no duplica
+                            reasonId: reason.id,
+                            originVoucherId: voucherId,
+                            note,
+                            lines: retLines,
+                        },
+                        companyId,
+                        userId,
+                    );
+                    returnVoucherId = ret.id;
+                }
+            }
+
+            const upd = await em.update(StockVoucherReview, { voucherId, status: 'PENDING' }, {
+                status: decision === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED',
+                reviewedById: userId,
+                reviewedAt: new Date(),
+                note: note || null,
+                returnVoucherId,
+            });
+            if (!upd.affected) throw conflict('El vale ya fue revisado');
+
+            if (photos.length) {
+                await em.insert(
+                    StockVoucherReviewAttachment,
+                    photos.map((p, i) => ({
+                        voucherId,
+                        companyId,
+                        fileKey: p.key,
+                        originalName: p.originalName,
+                        mimeType: p.mimeType,
+                        sizeBytes: p.size,
+                        sortOrder: i,
+                        createdById: userId,
+                    })),
+                );
+            }
+
+            return { voucherId, status: decision === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED', returnVoucherId };
+        } catch (e) {
+            await cleanup(); // sin huérfanos en S3
+            throw e;
+        }
+    }
+
+    /** Marca como vistas las autoaceptaciones. Idempotente; solo toca las de esta empresa. */
+    async markAutoSeen(companyId: string, ids: string[]) {
+        const valid = (Array.isArray(ids) ? ids : []).slice(0, 100).map((i) => asUuid(i, 'El vale'));
+        if (!valid.length) return { updated: 0 };
+
+        const res = await this.dataSource
+            .createQueryBuilder()
+            .update(StockVoucherReview)
+            .set({ autoSeen: true })
+            .where('company_id = :companyId', { companyId })
+            .andWhere('auto_accepted = true')
+            .andWhere('voucher_id IN (:...valid)', { valid })
+            .execute();
+
+        return { updated: res.affected ?? 0 };
+    }
+
+    /** uuid v4 determinista derivado del vale: un rechazo = un clientRequestId */
+    private reviewRequestId(voucherId: string): string {
+        const h = createHash('sha256').update(`stock_voucher_review_reject:${voucherId}`).digest('hex');
+        const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
     }
 
 
@@ -1333,5 +1621,152 @@ export class StockVouchersService {
         const h = createHash('sha256').update(`spare_cancellation_approve:${requestId}`).digest('hex');
         const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
         return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    }
+
+    // ═════════════════════════════ Traspaso entre órdenes ═════════════════════════════
+
+    /** Repuestos de otras órdenes en TRABAJO FINALIZADO (estado 7), del mismo modelo que la receptora. */
+    async searchDonors(companyId: string, receiverOrderId: number, q?: string) {
+        const term = (q ?? '').trim();
+        const like = term ? `%${term.replace(/[\\%_]/g, '\\$&')}%` : null;
+
+        return this.dataSource.query(
+            `SELECT l.id AS "lineId", v.id AS "voucherId", v.code AS "voucherCode",
+                    o.id AS "orderId", o.order_number AS "orderNumber", o.customer_name AS "customerName",
+                    o.device_brand AS "brand", o.device_model AS "model", o.source_updated_at AS "since",
+                    GREATEST(0, (now()::date - o.source_updated_at::date)) AS "daysFinalized",
+                    p.sku, COALESCE(pn.name, p.sku) AS "productName", lot.code AS "lotCode",
+                    l.sale_price AS "salePrice",
+                    (l.quantity - COALESCE(r.returned, 0))::int AS "pending"
+               FROM stock_voucher_lines l
+               JOIN stock_vouchers v ON v.id = l.voucher_id AND v.direction = 'OUT' AND v.order_id IS NOT NULL
+               JOIN orders_replica o ON o.id = v.order_id AND o.company_id = v.company_id::text
+               JOIN orders_replica rcv ON rcv.id = $2 AND rcv.company_id = $1::text
+               JOIN products p ON p.id = l.product_id
+               LEFT JOIN product_names pn ON pn.id = p.product_name_id
+               JOIN lots lot ON lot.id = l.lot_id
+               LEFT JOIN LATERAL (
+                    SELECT SUM(rl.quantity)::int AS returned
+                      FROM stock_voucher_lines rl WHERE rl.origin_line_id = l.id) r ON true
+              WHERE v.company_id = $1::uuid
+                AND o.status_id = 7
+                AND o.id <> rcv.id
+                AND o.device_model = rcv.device_model
+                AND o.device_brand IS NOT DISTINCT FROM rcv.device_brand
+                AND l.quantity - COALESCE(r.returned, 0) > 0
+                AND NOT EXISTS (SELECT 1 FROM spare_cancellation_requests c
+                                 WHERE c.movement_id = l.id::text AND c.status = 'PENDING')
+                AND ($3::text IS NULL OR p.sku ILIKE $3 OR pn.name ILIKE $3)
+              ORDER BY o.source_updated_at ASC NULLS LAST
+              LIMIT 30`,
+            [companyId, receiverOrderId, like],
+        );
+    }
+
+    /** Retorno (IN) de la orden donante + nueva salida (OUT) a la receptora, en una sola transacción. */
+    async transferBetweenOrders(dto: any, companyId: string, userId: string) {
+        const clientRequestId = asUuid(dto?.clientRequestId, 'clientRequestId');
+        const originLineId = asUuid(dto?.originLineId, 'La línea de origen');
+        const toOrderId = Number(dto?.receiverOrderId);
+        if (!Number.isInteger(toOrderId) || toOrderId <= 0) throw bad('La orden receptora no es válida');
+        const qty = dto?.quantity == null ? 1 : Number(dto.quantity);
+        if (!Number.isInteger(qty) || qty <= 0) throw bad('La cantidad no es válida');
+
+        const replay = (t: StockVoucherTransfer) => ({
+            transferId: t.id, returnVoucherId: t.returnVoucherId, issueVoucherId: t.issueVoucherId, replayed: true,
+        });
+
+        const prior = await this.dataSource.manager.findOne(StockVoucherTransfer, { where: { companyId, clientRequestId } });
+        if (prior) return replay(prior);
+
+        // ids deterministas por solicitud: un reintento no duplica vales
+        const derive = (tag: string) => {
+            const h = createHash('sha256').update(`${tag}:${clientRequestId}`).digest('hex');
+            const variant = ((parseInt(h[16], 16) & 0x3) | 0x8).toString(16);
+            return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+        };
+
+        let outboxIds: string[] = [];
+        let result: any;
+
+        try {
+            result = await this.dataSource.transaction(async (em) => {
+                await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`stock_transfer_req:${companyId}:${clientRequestId}`]);
+                const again = await em.findOne(StockVoucherTransfer, { where: { companyId, clientRequestId } });
+                if (again) return replay(again);
+
+                const line = await em.findOne(StockVoucherLine, { where: { id: originLineId } });
+                if (!line) throw notFound('La línea del repuesto no existe');
+                const origin = await em.findOne(StockVoucher, {
+                    where: { id: line.voucherId, companyId, direction: VoucherDirection.OUT },
+                });
+                if (!origin?.orderId) throw bad('El repuesto no está asignado a una orden');
+                if (origin.orderId === toOrderId) throw bad('La orden donante y la receptora son la misma');
+
+                const donor = await this.loadOrder(em, companyId, origin.orderId);
+                const receiver = await this.loadOrder(em, companyId, toOrderId);
+                if (donor.status_id !== 7) throw bad(`La orden #${donor.order_number} ya no está en TRABAJO FINALIZADO`);
+                if (donor.device_model !== receiver.device_model || (donor.device_brand ?? null) !== (receiver.device_brand ?? null)) {
+                    throw bad('Las órdenes no son del mismo modelo de equipo');
+                }
+
+                const progress = await this.returnProgress(em, [line.id]);
+                const pending = line.quantity - (progress.qty.get(line.id) ?? 0);
+                if (qty > pending) throw bad(`Solo hay ${pending} disponible(s) para traspasar`);
+
+                const issued = await em.find(StockVoucherLineUnit, { where: { lineId: line.id } });
+                const returnedSet = progress.units.get(line.id) ?? new Set<string>();
+                const pendingUnits = issued.map((u) => u.unitId).filter((u) => !returnedSet.has(u));
+                const unitIds = issued.length ? pendingUnits.slice(0, qty) : [];
+                if (issued.length && unitIds.length !== qty) throw bad('No hay suficientes unidades pendientes en esa línea');
+
+                const inReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'TRASPASO_ORDEN', status: true } });
+                if (!inReason) throw bad('Falta el motivo TRASPASO_ORDEN');
+                const outReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'REPARACION_DANO', status: true } });
+                if (!outReason) throw bad('Falta el motivo REPARACION_DANO');
+
+                const ctx: Ctx = { companyId, userId };
+                const mk = (obj: any) => {
+                    const input = this.normalizeInput(obj);
+                    const { clientRequestId: _c, ...content } = input;
+                    return { input, hash: createHash('sha256').update(JSON.stringify(content)).digest('hex') };
+                };
+
+                // 1) Retorno de la orden donante
+                const inVoucherId = randomUUID();
+                const a = mk({
+                    clientRequestId: derive('transfer_in'), reasonId: inReason.id, originVoucherId: origin.id,
+                    note: `Traspaso a la orden #${receiver.order_number}`,
+                    lines: [{ originLineId: line.id, quantity: qty, unitIds }],
+                });
+                const ids1 = await this.createIn(em, ctx, a.input, inReason, inVoucherId, a.hash, { allowTransferOrigin: true });
+
+                // 2) Salida a la orden receptora: mismo lote y mismas unidades
+                const outVoucherId = randomUUID();
+                const b = mk({
+                    clientRequestId: derive('transfer_out'), reasonId: outReason.id, employeeId: userId, orderId: toOrderId,
+                    note: `Traspaso desde la orden #${donor.order_number}`,
+                    lines: [{ lotId: line.lotId, quantity: qty, unitIds }],
+                });
+                const ids2 = await this.createOut(em, ctx, b.input, outReason, outVoucherId, b.hash);
+                outboxIds = [...ids1, ...ids2];
+
+                const saved = await em.save(StockVoucherTransfer, em.create(StockVoucherTransfer, {
+                    companyId, clientRequestId, fromOrderId: donor.id, toOrderId, originLineId: line.id,
+                    returnVoucherId: inVoucherId, issueVoucherId: outVoucherId, quantity: qty, createdById: userId,
+                }));
+                await this.audit.log(em, {
+                    companyId, entity: StockVoucher, entityId: outVoucherId, action: AuditAction.CREATED, userId,
+                });
+
+                return { transferId: saved.id, returnVoucherId: inVoucherId, issueVoucherId: outVoucherId, replayed: false };
+            });
+        } catch (error: any) {
+            if (error?.code === '23505') throw conflict('Conflicto al registrar el traspaso, intenta de nuevo');
+            throw error;
+        }
+
+        void this.outbox.dispatchNow(outboxIds);
+        return result;
     }
 }
