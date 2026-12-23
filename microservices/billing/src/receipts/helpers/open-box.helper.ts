@@ -1,15 +1,16 @@
 import { DataSource, In } from 'typeorm';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
-export type OpenBoxCondition = 'OPEN_BOX' | 'ORIGINAL_OPEN_BOX';
+export type OpenBoxCondition = 'OPEN_BOX' | 'ORIGINAL_OPEN_BOX' | 'ORIGINAL_CELL';
 
 const norm = (s?: string | null) => (s ?? '').trim().toUpperCase().replace(/[\s_-]+/g, ' ');
 const QUALITY_TO_CONDITION: Record<string, OpenBoxCondition> = {
   'OPEN BOX': 'OPEN_BOX',
   'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
+  'ORIGINAL CELL': 'ORIGINAL_CELL',
 };
 
-/** Líneas cuyo producto tiene calidad OPEN BOX u ORIGINAL OPEN BOX. */
+/** Líneas cuyo producto da garantía: OPEN BOX, ORIGINAL OPEN BOX u ORIGINAL CELL. */
 export async function findOpenBoxItems(
   ds: DataSource,
   companyId: string,

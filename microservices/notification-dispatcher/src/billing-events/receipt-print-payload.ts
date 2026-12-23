@@ -16,6 +16,8 @@ export function buildReceiptPrintPayload(d: any) {
     const openBox: OpenBoxItem[] = Array.isArray(d.openBoxItems) ? d.openBoxItems : [];
     const format = ['FULL', 'MINIMAL', 'WARRANTY'].includes(d.format) ? d.format : 'FULL';
     const withWarranty = openBox.length > 0 && format !== 'MINIMAL';
+    const hasCell = openBox.some((i) => i.condition === 'ORIGINAL_CELL');
+    const hasBox = openBox.some((i) => i.condition !== 'ORIGINAL_CELL');
 
     return {
         tipo_documento: 'RECIBO',
@@ -37,7 +39,7 @@ export function buildReceiptPrintPayload(d: any) {
         total: Number(d.total),
         garantia: withWarranty
             ? {
-                tipo: 'OPEN_BOX',
+                tipo: hasCell && hasBox ? 'MIXED' : hasCell ? 'ORIGINAL_CELL' : 'OPEN_BOX',
                 items: openBox.map((i) => ({
                     descripcion: String(i.description ?? ''),
                     total: Number(i.total),
