@@ -13,6 +13,8 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ShopifyCredentialsModule } from './shopify-credentials/shopify-credentials.module';
 import { ShopifyClientModule } from './shopify-client/shopify-client.module';
 import { ShopifyProductsModule } from './shopify-products/shopify-products.module';
+import { ShopifyPublishRequestsModule } from './shopify-publish-requests/shopify-publish-requests.module';
+import { AwsS3Module } from './aws-s3/aws-s3.module';
 
 @Module({
   imports: [
@@ -34,16 +36,16 @@ import { ShopifyProductsModule } from './shopify-products/shopify-products.modul
     // 1. Módulos de infraestructura y bases fundacionales PRIMERO
     HealthModule,
     KafkaModule,
-
+    AwsS3Module,
     // 2. Módulos de dominio de sincronización con Shopify (a crear)
     ScheduleModule.forRoot(),
     CompaniesModule,
-    ProductsReplicaModule,
     ProductsReplicaModule,
     LotsReplicaModule,
     ShopifyCredentialsModule,
     ShopifyClientModule,
     ShopifyProductsModule,
+    ShopifyPublishRequestsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

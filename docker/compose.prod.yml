@@ -114,6 +114,7 @@ services:
           ms.inventory.core.spare.cancellation.requested
           ms.client.customer.upserted
           ms.client.billing.upserted
+          ms.inventory.core.product.publish.requested
         "
 
         echo "⏳ Sincronizando tópicos en Kafka..."

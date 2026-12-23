@@ -1,5 +1,5 @@
 import {
-    BadRequestException, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req,
+    BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req,
 } from '@nestjs/common';
 import { FastifyRequest } from 'fastify';
 import { Auth } from '../../common/auth/decorators/auth.decorator';
@@ -9,6 +9,7 @@ import { parseAndProcessMultipart } from '../../common/helpers/multipart-request
 import { ShopifyProductsGatewayService } from './shopify-products.service';
 import { ListShopifyProductsQueryDto } from './dto/list-shopify-products-query.dto';
 import { ShopifyCredentialQueryDto } from '../dto/shopify-credential-query.dto';
+import { UpdateShopifyProductsStatusDto } from '../dto/update-shopify-products-status.dto';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
@@ -18,7 +19,6 @@ export class ShopifyProductsGatewayController {
     constructor(private readonly service: ShopifyProductsGatewayService) { }
 
     private ctx(user: any) {
-
         return { userId: user.sub, companyId: user.companyId, branchId: user.branchId };
     }
 
@@ -26,9 +26,17 @@ export class ShopifyProductsGatewayController {
     @Get()
     @Groups()
     list(@Query() q: ListShopifyProductsQueryDto, @User() user: any) {
-        console.log('adad')
-
         return this.service.list(q, this.ctx(user));
+    }
+
+    /** Consulta o sincroniza el estado de múltiples productos en Shopify. */
+    @Post('status')
+    @Groups()
+    status(
+        @Body() dto: UpdateShopifyProductsStatusDto,
+        @User() user: any,
+    ) {
+        return this.service.status(dto.productIds, dto.environment, this.ctx(user));
     }
 
     /** Publica o actualiza (precio, stock, datos). Multipart: environment + imágenes opcionales. */

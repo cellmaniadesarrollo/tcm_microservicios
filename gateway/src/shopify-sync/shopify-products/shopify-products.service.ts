@@ -1,3 +1,4 @@
+//src\shopify-sync\shopify-products\shopify-products.service.ts
 import { Injectable } from '@nestjs/common';
 import { ShopifySyncServiceClient } from '../../common/microservices/shopify-sync-service-client';
 import { ListShopifyProductsQueryDto } from './dto/list-shopify-products-query.dto';
@@ -27,6 +28,12 @@ export class ShopifyProductsGatewayService {
             'shopifyProducts.unpublish',
             { companyId: user.companyId, userId: user.userId, productId, environment },
             30000,
+        );
+    }
+    status(productIds: string[], environment: Env, user: UserCtx) {
+        return this.shopify.send(
+            'shopifyProducts.status',
+            { companyId: user.companyId, environment, productIds },
         );
     }
 }

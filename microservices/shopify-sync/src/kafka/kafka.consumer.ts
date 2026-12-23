@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Kafka, Consumer, Producer, EachMessagePayload, logLevel } from 'kafkajs';
 
-type TopicHandler = (eventType: string, data: any) => Promise<void>;
+type TopicHandler = (eventType: string, data: any, eventId?: string) => Promise<void>;
 
 interface FailedMessage {
     topic: string;
@@ -163,7 +163,7 @@ export class KafkaConsumerService
                 return;
             }
 
-            await handler(event.eventType, event.data);
+            await handler(event.eventType, event.data, event.eventId);
 
             this.failedMessages.delete(messageKey);
             await this.commitOffset(topic, partition, offsetToCommit);

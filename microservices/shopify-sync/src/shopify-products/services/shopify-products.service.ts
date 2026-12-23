@@ -6,6 +6,10 @@ import { ProductsReplicaService } from '../../products-replica/products-replica.
 import { InventoryStockService } from './inventory-stock.service';
 import { ShopifyProductLink } from '../entities/shopify-product-link.entity';
 import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
+import { PublishRequest } from '../../shopify-publish-requests/entities/publish-request.entity';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
+import { ProductImageReplica } from '../../products-replica/entities/product-image-replica.entity';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
 
 /**
@@ -48,7 +52,29 @@ export interface SerializedFile {
     size: number;
 }
 
+export interface ListQuery {
+    search?: string;
+    status?: string;
+    productTypeId?: string;
+    limit?: number;
+    offset?: number;
+}
+
+const LISTED_STATUSES = ['PUBLISHED', 'DRAFT', 'UNPUBLISHED'] as const;
+const STATUS_LABELS: Record<(typeof LISTED_STATUSES)[number], string> = {
+    PUBLISHED: 'Publicado',
+    DRAFT: 'Borrador',
+    UNPUBLISHED: 'Dado de baja',
+};
+const MISSING_LABELS: Record<string, string> = {
+    description: 'Falta la descripción',
+    images: 'Faltan las imágenes',
+};
+const IMAGE_URL_TTL_SECONDS = 30 * 60;
+
 const MAX_IMAGES = 10;
+const MAX_STATUS_IDS = 200;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENDOR = 'TeamCellMania';
 const COUNTRY_OF_ORIGIN = 'EC';
 
@@ -117,41 +143,161 @@ export class ShopifyProductsService {
     constructor(
         @InjectRepository(ShopifyProductLink)
         private readonly links: Repository<ShopifyProductLink>,
+        @InjectRepository(PublishRequest)
+        private readonly requests: Repository<PublishRequest>,
         private readonly products: ProductsReplicaService,
         private readonly stock: InventoryStockService,
         private readonly gql: ShopifyGraphqlService,
+        private readonly s3: AwsS3Service,
     ) { }
 
-    // ───────── Listar productos de la réplica con su estado de publicación ─────────
-    async list(
-        companyId: string,
-        environment: ShopifyEnvironment,
-        q: { search?: string; limit?: number; offset?: number },
-    ) {
-        const { items, total } = await this.products.search(companyId, q);
-        const links = items.length
-            ? await this.links.find({
-                where: { companyId, environment, productId: In(items.map((p) => p.id)) },
-            })
-            : [];
-        const byProduct = new Map(links.map((l) => [l.productId, l]));
+    // ───────── Listar lo que existe en Shopify (publicado, borrador, dado de baja) ─────────
+    /**
+     * Parte de shopify_product_links, no de la réplica: solo aparecen productos que ya
+     * están en Shopify. INCOMPLETE (a medias) no se lista.
+     * Devuelve también los filtros para los selects y una imagen firmada (30 min) de S3.
+     */
+    async list(companyId: string, environment: ShopifyEnvironment, q: ListQuery = {}) {
+        const status = q.status?.trim() || undefined;
+        if (status && !(LISTED_STATUSES as readonly string[]).includes(status)) {
+            throw new RpcException(new BadRequestException(`status debe ser uno de: ${LISTED_STATUSES.join(', ')}`));
+        }
+        const productTypeId = q.productTypeId?.trim() || undefined;
+        if (productTypeId && !UUID_RE.test(productTypeId)) {
+            throw new RpcException(new BadRequestException('productTypeId inválido'));
+        }
+        const search = q.search?.trim() || undefined;
+        const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
+        const offset = Math.max(Number(q.offset) || 0, 0);
+
+        const base = () =>
+            this.links
+                .createQueryBuilder('l')
+                .innerJoin(ProductReplica, 'p', 'p.id = l.productId AND p.companyId = l.companyId')
+                .where('l.companyId = :companyId AND l.environment = :environment', { companyId, environment })
+                .andWhere('l.publishStatus IN (:...listed)', { listed: LISTED_STATUSES });
+
+        const filtered = base();
+        if (status) filtered.andWhere('l.publishStatus = :status', { status });
+        if (productTypeId) filtered.andWhere('p.productTypeId = :productTypeId', { productTypeId });
+        if (search) filtered.andWhere('(p.name ILIKE :s OR p.sku ILIKE :s)', { s: `%${search}%` });
+
+        const [total, rows, statusRows, typeRows] = await Promise.all([
+            filtered.clone().getCount(),
+            filtered
+                .clone()
+                .select('l.productId', 'productId')
+                .addSelect('p.sku', 'sku')
+                .addSelect('p.name', 'name')
+                .addSelect('p.description', 'description')
+                .addSelect('p.defaults', 'defaults')
+                .addSelect('p.status', 'inventoryActive')
+                .addSelect('p.productTypeId', 'productTypeId')
+                .addSelect('p.productTypeName', 'productTypeName')
+                .addSelect('l.publishStatus', 'publishStatus')
+                .addSelect('l.shopifyProductId', 'shopifyProductId')
+                .addSelect('l.lastSyncedAt', 'lastSyncedAt')
+                .addSelect('l.missing', 'missing')
+                .orderBy('l.updatedAt', 'DESC')
+                .addOrderBy('p.name', 'ASC')
+                .offset(offset)
+                .limit(limit)
+                .getRawMany(),
+            // Opciones de los selects: no dependen de los filtros activos, para que no cambien al filtrar
+            base().select('l.publishStatus', 'status').addSelect('COUNT(*)', 'n').groupBy('l.publishStatus').getRawMany(),
+            base()
+                .select('p.productTypeId', 'id')
+                .addSelect('p.productTypeName', 'name')
+                .addSelect('COUNT(*)', 'n')
+                .groupBy('p.productTypeId')
+                .addGroupBy('p.productTypeName')
+                .orderBy('p.productTypeName', 'ASC')
+                .getRawMany(),
+        ]);
+
+        const images = await this.products.getPrimaryImages(rows.map((r) => r.productId));
+        const urls = await Promise.all(rows.map((r) => this.signImage(images.get(r.productId))));
+
+        const counts = new Map<string, number>(statusRows.map((r) => [r.status, Number(r.n)]));
 
         return {
             total,
-            items: items.map((p) => {
-                const l = byProduct.get(p.id);
+            items: rows.map((r, i) => {
+                const hasImage = images.has(r.productId);
                 return {
-                    id: p.id,
-                    sku: p.sku,
-                    name: p.name,
-                    basePrice: (p.defaults as any)?.basePrice ?? null,
-                    published: l?.publishStatus === 'PUBLISHED',
-                    publishStatus: l?.publishStatus ?? 'NOT_PUBLISHED',
-                    shopifyProductId: l?.shopifyProductId ?? null,
-                    lastSyncedAt: l?.lastSyncedAt ?? null,
+                    productId: r.productId,
+                    sku: r.sku,
+                    name: r.name,
+                    basePrice: r.defaults?.basePrice ?? null,
+                    inventoryActive: r.inventoryActive,
+                    productTypeId: r.productTypeId,
+                    productTypeName: r.productTypeName,
+                    publishStatus: r.publishStatus,
+                    shopifyProductId: r.shopifyProductId,
+                    lastSyncedAt: r.lastSyncedAt,
+                    imageUrl: urls[i],
+                    missing:
+                        r.publishStatus === 'DRAFT'
+                            ? this.missingOf(r.missing, !!r.description?.trim(), hasImage)
+                            : [],
                 };
             }),
+            filters: {
+                statuses: LISTED_STATUSES.map((value) => ({
+                    value,
+                    label: STATUS_LABELS[value],
+                    count: counts.get(value) ?? 0,
+                })),
+                productTypes: typeRows.map((r) => ({ id: r.id, name: r.name, count: Number(r.n) })),
+            },
         };
+    }
+
+    // ───────── Estado de publicación de uno o varios productos ─────────
+    /**
+     * Para listas, detalle de producto y check del ingreso (un solo id = arreglo de uno).
+     * Devuelve un elemento por id pedido, en el mismo orden.
+     * - publishStatus: del link (NOT_PUBLISHED si no existe).
+     * - requestState: de la ÚLTIMA solicitud por Kafka; PENDING = se está publicando,
+     *   FAILED = agotó reintentos, null = sin solicitud o ya terminada.
+     */
+    async status(companyId: string, environment: ShopifyEnvironment, productIds: string[]) {
+        const ids = [...new Set((productIds ?? []).map((x) => String(x).trim()))];
+        if (!ids.length) {
+            throw new RpcException(new BadRequestException('Debes enviar al menos un productId'));
+        }
+        if (ids.length > MAX_STATUS_IDS) {
+            throw new RpcException(new BadRequestException(`Máximo ${MAX_STATUS_IDS} productos por consulta`));
+        }
+        if (ids.some((x) => !UUID_RE.test(x))) {
+            throw new RpcException(new BadRequestException('productIds contiene un id inválido'));
+        }
+
+        const [links, latest] = await Promise.all([
+            this.links.find({ where: { companyId, environment, productId: In(ids) } }),
+            this.requests
+                .createQueryBuilder('r')
+                .distinctOn(['r.productId'])
+                .where('r.companyId = :companyId AND r.environment = :environment', { companyId, environment })
+                .andWhere('r.productId IN (:...ids)', { ids })
+                .orderBy('r.productId')
+                .addOrderBy('r.createdAt', 'DESC')
+                .getMany(),
+        ]);
+        const linkBy = new Map(links.map((l) => [l.productId, l]));
+        const reqBy = new Map(latest.map((r) => [r.productId, r]));
+
+        return ids.map((productId) => {
+            const l = linkBy.get(productId);
+            const r = reqBy.get(productId);
+            return {
+                productId,
+                publishStatus: l?.publishStatus ?? 'NOT_PUBLISHED',
+                requestState: r && r.status !== 'DONE' ? r.status : null,
+                shopifyProductId: l?.shopifyProductId ?? null,
+                lastSyncedAt: l?.lastSyncedAt ?? null,
+            };
+        });
     }
 
     // ───────── Publicar o actualizar (idempotente) ─────────
@@ -160,6 +306,7 @@ export class ShopifyProductsService {
         productId: string,
         environment: ShopifyEnvironment,
         files: SerializedFile[] = [],
+        opts: { status?: 'ACTIVE' | 'DRAFT'; description?: string } = {},
     ) {
         const product = await this.products.findOne(companyId, productId);
         if (!product) {
@@ -172,6 +319,8 @@ export class ShopifyProductsService {
             throw new RpcException(new BadRequestException(`Máximo ${MAX_IMAGES} imágenes`));
         }
 
+        const status = opts.status ?? 'ACTIVE';
+        const description = opts.description?.trim() || product.description?.trim() || '';
         const defaults = (product.defaults ?? {}) as any;
         const price = Number(defaults.basePrice);
         if (!Number.isFinite(price) || price < 0) {
@@ -185,14 +334,15 @@ export class ShopifyProductsService {
 
         const input: Record<string, unknown> = {
             title: product.name,
-            descriptionHtml: product.description ? `<p>${esc(product.description)}</p>` : '',
+            // Si no hay descripción no se envía, para no borrar la que hayan puesto en Shopify
+            ...(description ? { descriptionHtml: `<p>${esc(description)}</p>` } : {}),
             productType: product.productTypeName,
             vendor: VENDOR,
             tags: [product.colorName, product.qualityName].filter(Boolean),
-            status: 'ACTIVE',
+            status,
             seo: {
                 title: product.name,
-                description: product.description?.slice(0, 160) ?? '',
+                ...(description ? { description: description.slice(0, 160) } : {}),
             },
             metafields: [
                 { namespace: 'erp', key: 'product_id', type: 'single_line_text_field', value: productId },
@@ -226,6 +376,17 @@ export class ShopifyProductsService {
         const sp = data.productSet.product;
         const variant = sp.variants.nodes[0];
 
+        // El link se guarda apenas existe el producto en Shopify: si algo falla
+        // más abajo, el reintento actualiza este producto en vez de crear otro
+        const oldLocationId = existing?.locationId;
+        const link = existing ?? this.links.create({ companyId, environment, productId });
+        link.shopifyProductId = sp.id;
+        link.shopifyVariantId = variant.id;
+        link.inventoryItemId = variant.inventoryItem.id;
+        link.locationId = locationId;
+        link.publishStatus = 'INCOMPLETE';
+        await this.links.save(link);
+
         // productSet no publica en canales: se hace aquí
         const pub = await this.gql.request<any>(companyId, environment, PUBLISH, {
             id: sp.id,
@@ -234,17 +395,20 @@ export class ShopifyProductsService {
         this.throwUserErrors(pub.publishablePublish.userErrors);
 
         // Si el producto estaba en otra ubicación, se deja en 0 (no es fatal si falla)
-        const oldLocationId = existing?.locationId;
-        if (existing?.inventoryItemId && oldLocationId && oldLocationId !== locationId) {
-            await this.zeroOldLocation(companyId, environment, existing.inventoryItemId, oldLocationId);
+        if (oldLocationId && oldLocationId !== locationId) {
+            await this.zeroOldLocation(companyId, environment, link.inventoryItemId, oldLocationId);
         }
 
-        const link = existing ?? this.links.create({ companyId, environment, productId });
-        link.shopifyProductId = sp.id;
-        link.shopifyVariantId = variant.id;
-        link.inventoryItemId = variant.inventoryItem.id;
-        link.locationId = locationId;
-        link.publishStatus = 'PUBLISHED';
+        // Lo que no se envió en esta llamada se considera ya presente si antes no estaba marcado como faltante
+        const had = (k: string) => !!existing && Array.isArray(existing.missing) && !existing.missing.includes(k);
+        link.missing =
+            status === 'DRAFT'
+                ? [
+                    ...(!description && !had('description') ? ['description'] : []),
+                    ...(!media.length && !had('images') ? ['images'] : []),
+                ]
+                : [];
+        link.publishStatus = status === 'DRAFT' ? 'DRAFT' : 'PUBLISHED';
         link.lastSyncedAt = new Date();
         await this.links.save(link);
 
@@ -366,6 +530,19 @@ export class ShopifyProductsService {
             out.push({ originalSource: t.resourceUrl, contentType: 'IMAGE', alt: f.originalname });
         }
         return out;
+    }
+
+    /** Qué le falta a un borrador. Si el link es anterior a la columna `missing`, se infiere de la réplica. */
+    private missingOf(stored: string[] | null, hasDescription: boolean, hasImage: boolean) {
+        const codes = stored ?? [...(hasDescription ? [] : ['description']), ...(hasImage ? [] : ['images'])];
+        return codes.map((code) => ({ code, label: MISSING_LABELS[code] ?? code }));
+    }
+
+    /** URL firmada de la imagen en S3, o null si no hay imagen o no se pudo firmar. */
+    private async signImage(img?: ProductImageReplica): Promise<string | null> {
+        if (!img) return null;
+        const url = await this.s3.getPresignedUrl(img.fileKey, IMAGE_URL_TTL_SECONDS);
+        return url.startsWith('http') ? url : null; // ante un error getPresignedUrl devuelve la key
     }
 
     private throwUserErrors(errors?: Array<{ field?: string[]; message: string }>) {

@@ -1,7 +1,7 @@
 import { Controller, UseInterceptors } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { InternalAuthInterceptor } from '../../interceptors/internal-auth.interceptor';
-import { ShopifyProductsService, SerializedFile } from '../services/shopify-products.service';
+import { ShopifyProductsService, SerializedFile, type ListQuery } from '../services/shopify-products.service';
 import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 type Base = { companyId: string; environment: ShopifyEnvironment };
@@ -12,8 +12,13 @@ export class ShopifyProductsController {
     constructor(private readonly service: ShopifyProductsService) { }
 
     @MessagePattern({ cmd: 'shopifyProducts.list' })
-    list(@Payload() d: Base & { search?: string; limit?: number; offset?: number }) {
+    list(@Payload() d: Base & ListQuery) {
         return this.service.list(d.companyId, d.environment, d);
+    }
+
+    @MessagePattern({ cmd: 'shopifyProducts.status' })
+    status(@Payload() d: Base & { productIds: string[] }) {
+        return this.service.status(d.companyId, d.environment, d.productIds);
     }
 
     @MessagePattern({ cmd: 'shopifyProducts.publish' })

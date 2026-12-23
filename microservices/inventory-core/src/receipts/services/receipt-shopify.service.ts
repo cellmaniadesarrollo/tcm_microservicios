@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
 
-interface ShopifyLine {
+const PUBLISH_TOPIC = 'ms.inventory.core.product.publish.requested';
+
+export interface ShopifyLine {
     productId?: string;
     affectsInventory?: boolean;
     publishToShopify?: unknown;
@@ -10,6 +13,9 @@ interface ShopifyLine {
 @Injectable()
 export class ReceiptShopifyService {
     private readonly logger = new Logger(ReceiptShopifyService.name);
+
+    // KafkaModule es @Global, no hace falta importarlo en el módulo
+    constructor(private readonly kafka: KafkaProducerService) { }
 
     /** Valida las líneas y devuelve los productos a publicar, sin repetir. */
     collectProductIds(lines: ShopifyLine[]): string[] {
@@ -22,10 +28,10 @@ export class ReceiptShopifyService {
             if (value !== true) {
                 throw new RpcException(new BadRequestException(`${label}: publishToShopify debe ser verdadero o falso`));
             }
-            if (l.affectsInventory === false) {
-                throw new RpcException(new BadRequestException(`${label}: una línea sin inventario no se publica en Shopify`));
+            if (l.affectsInventory === false || !l.productId) {
+                throw new RpcException(new BadRequestException(`${label}: una línea sin producto de inventario no se publica en Shopify`));
             }
-            ids.add(l.productId!);
+            ids.add(l.productId);
         });
         return [...ids];
     }
@@ -34,10 +40,24 @@ export class ReceiptShopifyService {
     async publishAfterReceipt(companyId: string, receiptId: string, productIds: string[]) {
         if (!productIds.length) return null;
         try {
-            // TODO: solicitar la publicación al MS de Shopify. Por ahora es simulado.
+            const sent = await this.kafka.emit(
+                PUBLISH_TOPIC,
+                'PRODUCT_PUBLISH_REQUESTED',
+                {
+                    companyId,
+                    environment: process.env.SHOPIFY_ENVIRONMENT ?? 'development',
+                    source: { type: 'RECEIPT', id: receiptId },
+                    products: productIds.map((productId) => ({ productId })),
+                },
+                companyId,
+                `receipt:${receiptId}`,
+            );
+            if (!sent) throw new Error('Kafka no aceptó el evento');
+
+            // Es asíncrono: aquí solo se sabe que se solicitó, no que ya se publicó
             return {
                 ok: true,
-                items: productIds.map((productId) => ({ productId, status: 'PUBLISHED' })),
+                items: productIds.map((productId) => ({ productId, status: 'REQUESTED' })),
             };
         } catch (error: any) {
             this.logger.warn(`Shopify, ingreso ${receiptId} (empresa ${companyId}): ${error?.message}`);

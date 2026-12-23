@@ -200,6 +200,27 @@ export class ProductsReplicaService {
         return this.repo.findOne({ where: { companyId, id } });
     }
 
+    /** Imagen principal (o la primera) de cada producto. */
+    async getPrimaryImages(productIds: string[]): Promise<Map<string, ProductImageReplica>> {
+        if (!productIds.length) return new Map();
+        const rows = await this.imagesRepo
+            .createQueryBuilder('i')
+            .distinctOn(['i.productId'])
+            .where('i.productId IN (:...ids)', { ids: productIds })
+            .orderBy('i.productId')
+            .addOrderBy('i.isPrimary', 'DESC')
+            .addOrderBy('i.sortOrder', 'ASC')
+            .getMany();
+        return new Map(rows.map((r) => [r.productId, r]));
+    }
+
+    getImages(productId: string) {
+        return this.imagesRepo.find({
+            where: { productId },
+            order: { isPrimary: 'DESC', sortOrder: 'ASC' },
+        });
+    }
+
     async search(companyId: string, q: { search?: string; limit?: number; offset?: number }) {
         const qb = this.repo.createQueryBuilder('p')
             .where('p.companyId = :companyId', { companyId })
