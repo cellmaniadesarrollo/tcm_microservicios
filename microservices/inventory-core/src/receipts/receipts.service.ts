@@ -37,6 +37,7 @@ import { OutboxService } from '../outbox/services/outbox.service';
 import { ReceiptInstallationPriceService } from './services/receipt-installation-price.service';
 import { ReceiptShopifyService } from './services/receipt-shopify.service';
 import { UserEmployeeCache } from '../users-employees-events/entities/user_employee_cache.entity';
+import { PrintJobsService } from '../print-jobs/services/print-jobs.service';
 
 
 
@@ -248,6 +249,7 @@ export class ReceiptsService {
         private readonly outbox: OutboxService,
         private readonly installation: ReceiptInstallationPriceService,
         private readonly shopify: ReceiptShopifyService,
+        private readonly printJobs: PrintJobsService
     ) { }
 
     // ───────────────────────── Edición granular ─────────────────────────
@@ -392,6 +394,8 @@ export class ReceiptsService {
             if (sourceXml) await this.s3.deleteObject(sourceXml.key);
         };
         let outboxIds: string[] = [];
+        let printJobId: string | undefined;
+
         try {
             const result = await this.dataSource.transaction(async (em) => {
                 await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`receipt_req:${companyId}:${clientRequestId}`]);
@@ -587,6 +591,14 @@ export class ReceiptsService {
                     })),
                 );
 
+                if (labelRequest) {
+                    const items = labelRequest.items.map((it) => ({
+                        lotId: lotByLine.get(prepared[it.lineIndex].id)!,
+                        cant: it.cant,
+                    }));
+                    printJobId = await this.printJobs.enqueue(em, { companyId, userId }, labelRequest.printer, items, receiptId);
+                }
+
                 // ───── Pagos iniciales ─────
                 if (payments.length) {
                     const proofByIdx = new Map(proofs.map((p) => [p.paymentIndex, p]));
@@ -640,9 +652,8 @@ export class ReceiptsService {
                 return result;                       // un replay nunca imprime
             }
             void this.outbox.dispatchNow(outboxIds);
-            const print = await this.printAfterCreate(companyId, receiptId, labelRequest);
             const shopify = await this.shopify.publishAfterReceipt(companyId, receiptId, shopifyIds);
-            return { ...result, ...(print ? { print } : {}), ...(shopify ? { shopify } : {}) };
+            return { ...result, ...(printJobId ? { printJobId } : {}), ...(shopify ? { shopify } : {}) };
         } catch (error: any) {
             await cleanupAll();
 
