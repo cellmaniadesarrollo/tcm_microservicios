@@ -40,29 +40,6 @@ export class PrinterClient {
         const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 
         try {
-            // TODO: QUITAR ANTES DE PRODUCCIÓN - Mock de impresión (1s a 5s, NO imprime)
-            const delayMs = Math.floor(Math.random() * 4000) + 1000;
-            this.logger.debug(`[TEST] Mock impresión (${printer}) en ${delayMs}ms`);
-            await new Promise<void>((resolve, reject) => {
-                const t = setTimeout(resolve, delayMs);
-                ctrl.signal.addEventListener(
-                    'abort',
-                    () => {
-                        clearTimeout(t);
-                        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-                    },
-                    { once: true },
-                );
-            });
-
-            // TEMPORAL: simula fallos
-            const r = Math.random();
-            if (r < 0.2) throw new PrinterError('Fallo simulado.');        // Fallida
-            if (r < 0.3) throw new PrinterError('Timeout simulado.', true); // Por verificar
-
-            return;
-
-            /* TODO: RESTAURAR PARA PRODUCCIÓN
             let res: Response;
             if (printer === PrinterType.DYMO) {
                 res = await fetch(`${this.required('LABEL_DYMO_URL')}/api/printtikets`, {
@@ -92,7 +69,6 @@ export class PrinterClient {
                 this.logger.warn(`Impresión rechazada (${printer}): HTTP ${res.status}`);
                 throw new PrinterError(messageForStatus(res.status), res.status === 504);
             }
-            */
         } catch (e: any) {
             if (e instanceof PrinterError) throw e;
             if (e?.name === 'AbortError') {
