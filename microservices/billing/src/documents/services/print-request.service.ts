@@ -5,18 +5,14 @@ import { KafkaProducerService } from '../../kafka/kafka.producer';
 import { SriDocument } from '../../sri-documents/entities/sri-document.entity';
 import { Receipt } from '../../receipts/entities/receipt.entity';
 import { formatReceiptNumber } from '../../receipts/helpers/receipt-number.helper';
+import { findOpenBoxItems } from '../../receipts/helpers/open-box.helper';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
 const TOPIC_PRINT = 'ms.billing.document.print';
 
 export type PrintFormat = 'FULL' | 'MINIMAL' | 'WARRANTY';
-export type OpenBoxCondition = 'OPEN_BOX' | 'ORIGINAL_OPEN_BOX';
 
 const norm = (s?: string | null) => (s ?? '').trim().toUpperCase().replace(/[\s_-]+/g, ' ');
-const QUALITY_TO_CONDITION: Record<string, OpenBoxCondition> = {
-  'OPEN BOX': 'OPEN_BOX',
-  'ORIGINAL OPEN BOX': 'ORIGINAL_OPEN_BOX',
-};
 
 // Calidades que dan garantía en FACTURAS
 const INVOICE_WARRANTY_QUALITIES = new Set(['OPEN BOX', 'ORIGINAL OPEN BOX', 'ORIGINAL CELL']);
@@ -42,10 +38,11 @@ export class PrintRequestService {
     return { queued: true };
   }
 
-  /** Recibos: el front muestra "Solo garantía" si hay Open Box. */
+  /** Recibos: el front muestra "Solo garantía" si algún producto da garantía. */
   async printOptions(companyId: string, id: string) {
     const r = await this.loadReceipt(companyId, id);
     const items = await this.openBoxItems(r);
+    // Se mantiene el nombre hasOpenBox porque el front ya lo usa
     return { hasOpenBox: items.length > 0 };
   }
 
@@ -112,30 +109,9 @@ export class PrintRequestService {
     return r;
   }
 
-  /** Líneas cuyo producto tiene calidad OPEN BOX u ORIGINAL OPEN BOX. */
-  private async openBoxItems(r: Receipt) {
-    const lines = r.lines ?? [];
-    const ids = [...new Set(lines.map((l) => l.productId).filter((x): x is string => !!x))];
-    if (!ids.length) return [];
-
-    const products = await this.ds
-      .getRepository(ProductReplica)
-      .find({ where: { id: In(ids), companyId: r.companyId } });
-
-    const condById = new Map<string, OpenBoxCondition>();
-    for (const p of products) {
-      const c = QUALITY_TO_CONDITION[norm(p.qualityName)];
-      if (c) condById.set(p.id, c);
-    }
-
-    return lines
-      .filter((l) => l.productId && condById.has(l.productId))
-      .map((l) => ({
-        description: l.description,
-        mainCode: l.mainCode,
-        total: Number(l.lineTotal),
-        condition: condById.get(l.productId!)!,
-      }));
+  /** Líneas del recibo que dan garantía. */
+  private openBoxItems(r: Receipt) {
+    return findOpenBoxItems(this.ds, r.companyId, r.lines ?? []);
   }
 
   private async receiptEvent(companyId: string, id: string, format: PrintFormat) {
@@ -145,7 +121,7 @@ export class PrintRequestService {
 
     const openBoxItems = await this.openBoxItems(r);
     if (format === 'WARRANTY' && !openBoxItems.length)
-      throw new BadRequestException('Este recibo no tiene productos Open Box.');
+      throw new BadRequestException('Este recibo no tiene productos con garantía.');
 
     console.log('RECEIPT print', { format, openBoxItems });
 
