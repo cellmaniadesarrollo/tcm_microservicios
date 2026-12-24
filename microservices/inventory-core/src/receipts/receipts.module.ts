@@ -30,7 +30,7 @@ import { ReservationsModule } from '../reservations/reservations.module';
       StockUnitSerial, ReceiptAttachment, ReceiptPayment, SupplierProductCode,
     ]),
     StockModule, CompaniesModule, AuditLogModule, SequencesModule,
-    AwsS3Module, SriModule, LabelsModule, OutboxModule, PrintJobsModule
+    AwsS3Module, SriModule, LabelsModule, OutboxModule, PrintJobsModule,
     ReservationsModule
   ],
   controllers: [ReceiptsController],

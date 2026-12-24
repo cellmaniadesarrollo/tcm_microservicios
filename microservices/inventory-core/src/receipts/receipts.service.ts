@@ -249,7 +249,7 @@ export class ReceiptsService {
         private readonly outbox: OutboxService,
         private readonly installation: ReceiptInstallationPriceService,
         private readonly shopify: ReceiptShopifyService,
-        private readonly printJobs: PrintJobsService
+        private readonly printJobs: PrintJobsService,
         private readonly reservations: ReservationsService,
     ) { }
 
