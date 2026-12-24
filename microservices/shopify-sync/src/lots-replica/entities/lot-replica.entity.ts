@@ -3,7 +3,7 @@ import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 /** Réplica de lotes de inventory-core. Sin FK, sin stock. Se puede truncar y el bulk la reconstruye. */
 @Entity('lots_replica')
 @Index('idx_lots_replica_company_product', ['companyId', 'productId'])
-@Index('uq_lots_replica_company_code', ['companyId', 'code'], { unique: true })
+@Index('uq_lots_replica_company_product_code', ['companyId', 'productId', 'code'], { unique: true })
 @Index('idx_lots_replica_created', ['createdAt'])
 export class LotReplica {
     @PrimaryColumn('uuid')

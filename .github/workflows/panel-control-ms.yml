@@ -13,6 +13,7 @@ on:
           - deploy_force
           - restart_only
           - view_logs
+          - sync_topics   # corre init-kafka (ignora el microservicio elegido)
 
       target_service:
         description: 'Selecciona el microservicio'
@@ -37,6 +38,7 @@ on:
           - referrals
           - scraper
           - billing
+          - shopify-sync
           # ── Infraestructura (solo logs/restart, nunca deploy) ──
           - kafka
           - rabbitmq
@@ -71,7 +73,7 @@ jobs:
           ACTION: ${{ inputs.action_type }}
           TARGET: ${{ inputs.target_service }}
         run: |
-          ALL_SERVICES="companies users clients subscriptions orders reports realtime notification-dispatcher notifications task-board gateway inventario inventory-core referrals scraper billing"
+          ALL_SERVICES="companies users clients subscriptions orders reports realtime notification-dispatcher notifications task-board shopify-sync gateway inventario inventory-core referrals scraper billing"
           INFRA_SERVICES="kafka rabbitmq init-kafka"
           SERVICES=""
 
@@ -112,6 +114,7 @@ jobs:
               ["referrals"]="microservices/referrals/"
               ["scraper"]="microservices/scraper/"
               ["billing"]="microservices/billing/"
+              ["shopify-sync"]="microservices/shopify-sync/"
             )
 
             for MS in "${!PATHS[@]}"; do
@@ -238,6 +241,15 @@ jobs:
               exit 0
             fi
 
+            # --- SINCRONIZAR TÓPICOS (usa el compose.prod.yml que está en la EC2) ---
+            if [ "$ACTION" = "sync_topics" ]; then
+              echo "🔎 Verificando que Kafka esté sano..."
+              $COMPOSE up -d --no-recreate --wait kafka
+              echo "📨 Ejecutando init-kafka..."
+              $COMPOSE run --rm --no-deps init-kafka
+              exit 0
+            fi
+
             # --- 2. REINICIAR (no relee el .env ni descarga imágenes nuevas) ---
             if [ "$ACTION" = "restart_only" ]; then
               if [ "$SERVICE" = "all" ]; then
@@ -279,7 +291,7 @@ jobs:
             docker image prune -f
             echo "🎉 Tarea finalizada con éxito."
 
-              # ─────────────────────────────────────────────
+  # ─────────────────────────────────────────────
   # 4. CLEANUP: limpieza de Docker tras un deploy exitoso
   # ─────────────────────────────────────────────
   cleanup:

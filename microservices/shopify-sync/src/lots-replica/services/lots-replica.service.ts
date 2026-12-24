@@ -20,13 +20,14 @@ const INSERT_COLUMNS = [
 ] as const;
 
 const UPDATE_COLUMNS = INSERT_COLUMNS.filter((c) => c !== 'id');
+
 @Injectable()
 export class LotsReplicaService {
     private readonly logger = new Logger(LotsReplicaService.name);
 
     constructor(@InjectRepository(LotReplica) private readonly repo: Repository<LotReplica>) { }
 
-    /** Upsert idempotente. Los lotes no cambian, así que un reenvío simplemente reescribe lo mismo. */
+    /** Upsert idempotente por id. */
     async upsertMany(items: LotSnapshot[]): Promise<number> {
         const byId = new Map<string, LotSnapshot>();
         for (const it of items ?? []) {
@@ -55,27 +56,17 @@ export class LotsReplicaService {
                     `(${Array.from({ length: colCount }, (_, j) => `$${base + j + 1}`).join(', ')})`,
                 );
                 params.push(
-                    s.id,
-                    s.companyId,
-                    s.productId,
-                    s.code,
-                    s.originType,
-                    s.quantityReceived,
-                    s.salePrice,
-                    s.warrantyDays,
-                    s.hasTax,
-                    s.priceIncludesTax,
-                    s.billableInSales,
-                    s.billableInRepairOrders,
-                    new Date(s.createdAt),
-                    now,
+                    s.id, s.companyId, s.productId, s.code, s.originType,
+                    s.quantityReceived, s.salePrice, s.warrantyDays,
+                    s.hasTax, s.priceIncludesTax, s.billableInSales, s.billableInRepairOrders,
+                    new Date(s.createdAt), now,
                 );
             });
 
             await this.repo.query(
                 `INSERT INTO "lots_replica" (${colsSql})
-             VALUES ${valueTuples.join(', ')}
-             ON CONFLICT ("id") DO UPDATE SET ${setClause}`,
+                 VALUES ${valueTuples.join(', ')}
+                 ON CONFLICT ("id") DO UPDATE SET ${setClause}`,
                 params,
             );
         }
@@ -87,4 +78,4 @@ export class LotsReplicaService {
             .select('MAX(l.created_at)', 'max').getRawOne<{ max: Date | null }>();
         return row?.max ?? null;
     }
-} 
+}

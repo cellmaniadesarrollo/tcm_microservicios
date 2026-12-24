@@ -1,6 +1,22 @@
 import { EntityManager, In } from 'typeorm';
 import { Product } from '../entities/product.entity';
 import { ProductImage } from '../entities/product-image.entity'; // Asegúrate de ajustar la ruta según corresponda
+import { ModelTechnicalCode } from '../../devices-replica/entities/model-technical-code.entity'; // ajusta la ruta
+
+export interface ProductModelSnapshot {
+    id: number;
+    name: string;
+    brand: { id: number; name: string } | null;
+    technicalCodes: string[];
+}
+
+export interface ProductSpecSnapshot {
+    specDefinitionId: string;
+    code: string;
+    name: string;
+    unit: string | null;
+    value: string | null;
+}
 
 export interface ProductImageSnapshot {
     id: string;
@@ -31,6 +47,10 @@ export interface ProductSnapshot {
     qualityId: string | null;
     qualityName: string | null;
     modelIds: number[];
+    /** Nuevo: modelos compatibles con nombre. `modelIds` se mantiene por compatibilidad. */
+    models: ProductModelSnapshot[];
+    /** Especificaciones con su definición. */
+    specs: ProductSpecSnapshot[];
     status: boolean;
     installationPrice: string | null;
     /** Solo informativos: precargan ingresos. Billing decide después si los usa. */
@@ -64,9 +84,29 @@ export async function buildProductSnapshots(
             productType: true,
             color: true,
             quality: true,
-            compatibleModels: true,
+            condition: true,
+            compatibleModels: { model: { brand: true } },
+            specs: { specDefinition: true },
         },
     });
+
+    const allModelIds = [
+        ...new Set(products.flatMap((p) => (p.compatibleModels ?? []).map((m) => m.modelId))),
+    ];
+
+    const codeRows = allModelIds.length
+        ? await em.find(ModelTechnicalCode, {
+            where: { mtc_models_id: In(allModelIds) },
+            order: { mtc_code: 'ASC' },
+        })
+        : [];
+
+    const codesByModel = new Map<number, string[]>();
+    for (const c of codeRows) {
+        const list = codesByModel.get(c.mtc_models_id) ?? [];
+        list.push(c.mtc_code);
+        codesByModel.set(c.mtc_models_id, list);
+    }
 
     const byId = new Map(products.map((p) => [p.id, p] as [string, Product]));
 
@@ -116,6 +156,25 @@ export async function buildProductSnapshots(
             qualityId: p.qualityId ?? null,
             qualityName: p.quality?.name ?? null,
             modelIds: (p.compatibleModels ?? []).map((m) => m.modelId).sort((a, b) => a - b),
+            models: (p.compatibleModels ?? [])
+                .map((m) => ({
+                    id: m.modelId,
+                    name: m.model?.models_name ?? '',
+                    brand: m.model?.brand
+                        ? { id: m.model.brand.brands_id, name: m.model.brand.brands_name }
+                        : null,
+                    technicalCodes: codesByModel.get(m.modelId) ?? [],
+                }))
+                .sort((a, b) => a.id - b.id),
+            specs: (p.specs ?? [])
+                .map((s) => ({
+                    specDefinitionId: s.specDefinitionId,
+                    code: s.specDefinition?.code ?? '',
+                    name: s.specDefinition?.name ?? '',
+                    unit: s.specDefinition?.unit ?? null,
+                    value: s.value ?? null,
+                }))
+                .sort((a, b) => a.name.localeCompare(b.name) || a.specDefinitionId.localeCompare(b.specDefinitionId)),
             status: p.status,
             installationPrice: p.installationPrice ?? null,
             defaults: {

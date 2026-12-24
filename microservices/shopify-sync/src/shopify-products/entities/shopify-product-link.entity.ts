@@ -3,7 +3,7 @@ import {
 } from 'typeorm';
 import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
-export type PublishStatus = 'PUBLISHED' | 'UNPUBLISHED';
+export type PublishStatus = 'PUBLISHED' | 'DRAFT' | 'UNPUBLISHED' | 'INCOMPLETE';
 
 @Entity('shopify_product_links')
 @Unique('UQ_shopify_link_company_env_product', ['companyId', 'environment', 'productId'])
@@ -14,6 +14,16 @@ export class ShopifyProductLink {
 
     @Column('uuid')
     companyId!: string;
+    @Column({ type: 'varchar', length: 255, nullable: true })
+    handle!: string | null;
+
+    /** Último formulario publicado + ids de imágenes del ERP ya enviadas a Shopify */
+    @Column({ type: 'jsonb', nullable: true })
+    lastPayload!: {
+        form: Record<string, any>;
+        /** Galería actual en Shopify, en orden */
+        images?: { mediaId: string; erpImageId: string | null }[];
+    } | null;
 
     @Column({ type: 'varchar', length: 20 })
     environment!: ShopifyEnvironment;
@@ -36,6 +46,10 @@ export class ShopifyProductLink {
 
     @Column({ type: 'varchar', length: 20, default: 'PUBLISHED' })
     publishStatus!: PublishStatus;
+
+    /** Qué le falta a un DRAFT: 'description' | 'images'. null = registro anterior a esta columna. */
+    @Column({ type: 'text', array: true, nullable: true })
+    missing!: string[] | null;
 
     @Column({ type: 'timestamptz', nullable: true })
     lastSyncedAt!: Date | null;

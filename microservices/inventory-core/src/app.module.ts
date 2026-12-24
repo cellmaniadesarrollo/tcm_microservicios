@@ -24,11 +24,14 @@ import { SpareCancellationsModule } from './spare-cancellations/spare-cancellati
 import { SpareAssignmentsSyncModule } from './spare-assignments-sync/spare-assignments-sync.module';
 import { StockTransfersModule } from './stock-transfers/stock-transfers.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
+import { PrintJobsModule } from './print-jobs/print-jobs.module';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ReservationsModule } from './reservations/reservations.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -59,6 +62,7 @@ import { ReservationsModule } from './reservations/reservations.module';
 
 
     // 3. Módulos de negocio / catálogos que dependen de las entidades raíz
+    PrintJobsModule,
     ProductCatalogsModule,
     ProductsModule,
     StockModule,
@@ -76,6 +80,7 @@ import { ReservationsModule } from './reservations/reservations.module';
     StockTransfersModule,
     DeviceIntakesModule,
     ReservationsModule,
+
   ],
 })
 export class AppModule { }

@@ -22,6 +22,7 @@ import { SpareCancellationsController } from './spare-cancellations/spare-cancel
 import { SpareCancellationsService } from './spare-cancellations/spare-cancellations.service';
 import { StockTransfersController } from './stock-transfers/stock-transfers.controller';
 import { StockTransfersService } from './stock-transfers/stock-transfers.service';
+import { PrintJobsGatewayController } from './labels/gateway-print-jobs.controller';
 
 @Module({
   imports: [
@@ -39,7 +40,8 @@ import { StockTransfersService } from './stock-transfers/stock-transfers.service
     AuthModule,
   ],
   controllers: [InventoryCoreController, SuppliersController, ReceiptsController, SriController, StockVouchersController,
-    EmployeesController, OrdersController, LabelsController, SpareCancellationsController, StockTransfersController
+    EmployeesController, OrdersController, LabelsController, SpareCancellationsController, StockTransfersController,
+    PrintJobsGatewayController
   ],
   providers: [InventoryCoreService, InventoryCoreServiceClient, SuppliersService, ReceiptsService, SriService,
     StockVouchersService, EmployeesService, OrdersService, LabelsService, SpareCancellationsService, StockTransfersService],
