@@ -13,6 +13,7 @@ on:
           - deploy_force
           - restart_only
           - view_logs
+          - sync_topics   # corre init-kafka (ignora el microservicio elegido)
 
       target_service:
         description: 'Selecciona el microservicio'
@@ -237,6 +238,15 @@ jobs:
                 echo "📋 Logs de: $SERVICE"
                 $COMPOSE logs --tail=100 "$SERVICE"
               fi
+              exit 0
+            fi
+
+            # --- SINCRONIZAR TÓPICOS (usa el compose.prod.yml que está en la EC2) ---
+            if [ "$ACTION" = "sync_topics" ]; then
+              echo "🔎 Verificando que Kafka esté sano..."
+              $COMPOSE up -d --no-recreate --wait kafka
+              echo "📨 Ejecutando init-kafka..."
+              $COMPOSE run --rm --no-deps init-kafka
               exit 0
             fi
 
