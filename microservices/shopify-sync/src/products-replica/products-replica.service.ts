@@ -26,7 +26,8 @@ const INSERT_COLUMNS = [
     'color_name',
     'quality_id',
     'quality_name',
-    'model_ids',
+    'models',
+    'specs',
     'status',
     'defaults',
     'created_at',
@@ -49,10 +50,10 @@ export class ProductsReplicaService {
     ) { }
 
     /**
-     * Upsert idempotente. Solo pisa una fila si el evento NO es más viejo que lo guardado
-     * (`updated_at <= EXCLUDED.updated_at`). Con `<=` un reenvío del mismo estado vuelve a aplicarse
-     * (corrige nombres de catálogo cambiados sin que cambie updatedAt).
-     * Devuelve cuántas filas distintas se procesaron.
+- Upsert idempotente. Solo pisa una fila si el evento NO es más viejo que lo guardado
+- `updated_at <= EXCLUDED.updated_at`). Con `<=` un reenvío del mismo estado vuelve a aplicarse
+- (corrige nombres de catálogo cambiados sin que cambie updatedAt).
+- Devuelve cuántas filas distintas se procesaron.
      */
     async upsertMany(items: ProductSnapshot[]): Promise<number> {
         const byId = new Map<string, ProductSnapshot>();
@@ -107,7 +108,8 @@ export class ProductsReplicaService {
                         s.colorName ?? null,
                         s.qualityId ?? null,
                         s.qualityName ?? null,
-                        s.modelIds ?? [],
+                        JSON.stringify(s.models ?? []),
+                        JSON.stringify(s.specs ?? []),
                         s.status,
                         s.defaults ?? {},
                         new Date(s.createdAt),
@@ -198,6 +200,27 @@ export class ProductsReplicaService {
 
     findOne(companyId: string, id: string) {
         return this.repo.findOne({ where: { companyId, id } });
+    }
+
+    /** Imagen principal (o la primera) de cada producto. */
+    async getPrimaryImages(productIds: string[]): Promise<Map<string, ProductImageReplica>> {
+        if (!productIds.length) return new Map();
+        const rows = await this.imagesRepo
+            .createQueryBuilder('i')
+            .distinctOn(['i.productId'])
+            .where('i.productId IN (:...ids)', { ids: productIds })
+            .orderBy('i.productId')
+            .addOrderBy('i.isPrimary', 'DESC')
+            .addOrderBy('i.sortOrder', 'ASC')
+            .getMany();
+        return new Map(rows.map((r) => [r.productId, r]));
+    }
+
+    getImages(productId: string) {
+        return this.imagesRepo.find({
+            where: { productId },
+            order: { isPrimary: 'DESC', sortOrder: 'ASC' },
+        });
     }
 
     async search(companyId: string, q: { search?: string; limit?: number; offset?: number }) {

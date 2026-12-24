@@ -10,6 +10,7 @@ import { CredentialsCryptoService } from './credentials-crypto.service';
 import { UpsertShopifyCredentialDto } from '../dto/upsert-shopify-credential.dto';
 
 export interface ShopifyCredentialsDecrypted {
+    id: string;
     companyId: string;
     environment: ShopifyEnvironment;
     shopDomain: string;
@@ -17,6 +18,7 @@ export interface ShopifyCredentialsDecrypted {
     adminAccessToken: string;
     webhookSecret: string;
     storefrontToken: string | null;
+    manualGatewayNames: string[];
 }
 
 @Injectable()
@@ -57,6 +59,9 @@ export class ShopifyCredentialsService {
         if (dto.storefrontToken) {
             entity.storefrontTokenEnc = this.crypto.encrypt(dto.storefrontToken);
         }
+        if (dto.manualGatewayNames !== undefined) {
+            entity.manualGatewayNames = dto.manualGatewayNames;
+        }
         if (dto.isActive !== undefined) entity.isActive = dto.isActive;
 
         const saved = await this.repo.save(entity);
@@ -76,6 +81,7 @@ export class ShopifyCredentialsService {
                 hasAdminAccessToken: false,
                 hasWebhookSecret: false,
                 hasStorefrontToken: false,
+                manualGatewayNames: [] as string[],
             };
         }
 
@@ -91,22 +97,22 @@ export class ShopifyCredentialsService {
     // ───────── Uso interno entre módulos (excepciones normales) ─────────
 
     /**
-         * Lista todas las credenciales registradas (devuelve solo companyId y environment).
-         * Utilizado para tareas de inicialización o depuración global.
-         */
+     * Lista todas las credenciales registradas (devuelve solo companyId y environment).
+     * Utilizado para tareas de inicialización o depuración global.
+     */
     async listAll() {
         return this.repo.find({
             select: {
                 companyId: true,
-                environment: true
-            }
+                environment: true,
+            },
         });
     }
 
     /**
-     * - Solo para otros módulos (cliente GraphQL, webhooks HTTP).
-     * - Lanza excepciones HTTP normales, NO RpcException, porque
-     * - quien la llama puede ser un webhook HTTP y no un handler RPC.
+     * Solo para otros módulos (cliente GraphQL, webhooks HTTP).
+     * Lanza excepciones HTTP normales, NO RpcException, porque
+     * quien la llama puede ser un webhook HTTP y no un handler RPC.
      */
     async getDecrypted(
         companyId: string,
@@ -118,10 +124,26 @@ export class ShopifyCredentialsService {
                 `Sin credenciales Shopify (${environment}) para la compañía ${companyId}`,
             );
         }
+        return this.decrypt(e);
+    }
+
+    /** Para el receptor de webhooks: la URL trae el id de la credencial. */
+    async getDecryptedById(id: string): Promise<ShopifyCredentialsDecrypted> {
+        const e = await this.repo.findOne({ where: { id } });
+        if (!e) {
+            throw new NotFoundException('Credencial no encontrada');
+        }
+        return this.decrypt(e);
+    }
+
+    // ───────── Privados ─────────
+
+    private decrypt(e: ShopifyCredential): ShopifyCredentialsDecrypted {
         if (!e.isActive) {
             throw new BadRequestException('Credenciales de Shopify desactivadas');
         }
         return {
+            id: e.id,
             companyId: e.companyId,
             environment: e.environment,
             shopDomain: e.shopDomain,
@@ -131,10 +153,9 @@ export class ShopifyCredentialsService {
             storefrontToken: e.storefrontTokenEnc
                 ? this.crypto.decrypt(e.storefrontTokenEnc)
                 : null,
+            manualGatewayNames: e.manualGatewayNames ?? [],
         };
     }
-
-    // ───────── Privados ─────────
 
     private findOrNull(companyId: string, environment: ShopifyEnvironment) {
         return this.repo.findOne({ where: { companyId, environment } });
@@ -162,6 +183,7 @@ export class ShopifyCredentialsService {
             hasAdminAccessToken: !!e.adminAccessTokenEnc,
             hasWebhookSecret: !!e.webhookSecretEnc,
             hasStorefrontToken: !!e.storefrontTokenEnc,
+            manualGatewayNames: e.manualGatewayNames ?? [],
             isActive: e.isActive,
             createdAt: e.createdAt,
             updatedAt: e.updatedAt,

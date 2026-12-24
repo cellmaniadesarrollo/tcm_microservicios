@@ -5,6 +5,7 @@ import { KafkaListenersOrchestrator } from './kafka-listeners.orchestrator';
 import { CompaniesModule } from '../companies/companies.module';
 import { ProductsReplicaModule } from '../products-replica/products-replica.module';
 import { LotsReplicaModule } from '../lots-replica/lots-replica.module';
+import { ShopifyPublishRequestsModule } from '../shopify-publish-requests/shopify-publish-requests.module';
 
 @Global()
 @Module({
@@ -12,7 +13,7 @@ import { LotsReplicaModule } from '../lots-replica/lots-replica.module';
         CompaniesModule,
         ProductsReplicaModule,
         LotsReplicaModule,
-
+        ShopifyPublishRequestsModule,
     ],
     providers: [KafkaProducerService, KafkaConsumerService, KafkaListenersOrchestrator],
     exports: [KafkaProducerService, KafkaConsumerService],
