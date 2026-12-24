@@ -261,7 +261,10 @@ export class OrderWorkflowService {
         technicians,
       });
 
-      if (!isPersonalizado && dto.device_id) {
+      // Solo se valida en órdenes de compra/ingreso; las de reparación pasan libres
+      const esCompra = this.PURCHASE_ORDER_TYPE_IDS.includes(Number(dto.order_type_id));
+
+      if (!isPersonalizado && dto.device_id && esCompra) {
         await this.assertDeviceNotInWarehouseOrInventory(manager, dto.device_id, user.companyId);
       }
 
