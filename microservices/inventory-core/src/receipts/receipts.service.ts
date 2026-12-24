@@ -38,7 +38,7 @@ import { ReceiptInstallationPriceService } from './services/receipt-installation
 import { ReceiptShopifyService } from './services/receipt-shopify.service';
 import { UserEmployeeCache } from '../users-employees-events/entities/user_employee_cache.entity';
 import { PrintJobsService } from '../print-jobs/services/print-jobs.service';
-
+import { ReservationsService } from '../reservations/services/reservations.service';
 
 
 const U = 1_000_000;            // 6 decimales de precisión interna
@@ -249,7 +249,8 @@ export class ReceiptsService {
         private readonly outbox: OutboxService,
         private readonly installation: ReceiptInstallationPriceService,
         private readonly shopify: ReceiptShopifyService,
-        private readonly printJobs: PrintJobsService
+        private readonly printJobs: PrintJobsService,
+        private readonly reservations: ReservationsService,
     ) { }
 
     // ───────────────────────── Edición granular ─────────────────────────
@@ -557,6 +558,9 @@ export class ReceiptsService {
                     })
                     : [];
                 const lotByLine = new Map(lots.map((l) => [l.lineRef, l.lotId]));
+
+                // Aparta la mercadería que llegó para los pedidos pendientes
+                await this.reservations.fulfil(em, companyId, branchId, productIds);
 
                 // ───── Códigos del proveedor (aprende productos y códigos sin inventario) ─────
                 // Va antes de insertar las líneas para poder enlazar supplierProductCodeId
@@ -1950,6 +1954,8 @@ export class ReceiptsService {
 
             await em.update(ReceiptLine, { id: ex.id }, fields);
 
+            if (ex.productId) await this.reservations.fulfil(em, companyId, receipt.branchId, [ex.productId]);
+
             const beforeTotals = { total: receipt.total };
             const after = await this.refreshTotals(em, receipt);
             await this.audit.log(em, {
@@ -2020,6 +2026,8 @@ export class ReceiptsService {
             const codeIds = await this.learnSupplierCodes(em, companyId, receipt.supplierId, userId, [{ line: l }]);
             if (l.supplierCode) row.supplierProductCodeId = codeIds.get(l.supplierCode);
             await em.insert(ReceiptLine, row);
+
+            if (l.productId) await this.reservations.fulfil(em, companyId, receipt.branchId, [l.productId]);
 
             outboxIds = await this.installation.apply(em, companyId, userId, [l]);
             const after = await this.refreshTotals(em, receipt);
@@ -2456,6 +2464,7 @@ export class ReceiptsService {
                 }
 
                 // ───── 5. Cabecera ─────
+                await this.reservations.fulfil(em, companyId, branchId, productIds);
                 const before = {
                     supplierId: receipt.supplierId, documentTypeId: receipt.documentTypeId,
                     documentNumber: receipt.documentNumber ?? null, issueDate: receipt.issueDate, notes: receipt.notes ?? null,
