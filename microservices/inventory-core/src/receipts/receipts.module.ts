@@ -21,6 +21,7 @@ import { OutboxModule } from '../outbox/outbox.module';
 import { ReceiptInstallationPriceService } from './services/receipt-installation-price.service';
 import { ReceiptShopifyService } from './services/receipt-shopify.service';
 import { PrintJobsModule } from '../print-jobs/print-jobs.module';
+import { ReservationsModule } from '../reservations/reservations.module';
 
 @Module({
   imports: [
@@ -29,7 +30,8 @@ import { PrintJobsModule } from '../print-jobs/print-jobs.module';
       StockUnitSerial, ReceiptAttachment, ReceiptPayment, SupplierProductCode,
     ]),
     StockModule, CompaniesModule, AuditLogModule, SequencesModule,
-    AwsS3Module, SriModule, LabelsModule, OutboxModule, PrintJobsModule
+    AwsS3Module, SriModule, LabelsModule, OutboxModule, PrintJobsModule,
+    ReservationsModule
   ],
   controllers: [ReceiptsController],
   providers: [ReceiptsService, ReceiptInstallationPriceService, ReceiptShopifyService],
