@@ -27,6 +27,7 @@ import { OrderInvoicingModule } from './order-invoicing/order-invoicing.module';
 import { KafkaListenersModule } from './kafka/kafka-listeners.module';
 import { OrderInvoiceReporterModule } from './order-invoicing/order-invoice-reporter.module';
 import { PaymentChecksModule } from './payment-checks/payment-check.module';
+import { SalesOrdersModule } from './sales-orders/sales-orders.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { PaymentChecksModule } from './payment-checks/payment-check.module';
     OrderInvoicingModule,
     OrderInvoiceReporterModule,
     PaymentChecksModule,
+    SalesOrdersModule
   ],
 })
 export class AppModule { }

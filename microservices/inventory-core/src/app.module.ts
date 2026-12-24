@@ -24,6 +24,7 @@ import { SpareCancellationsModule } from './spare-cancellations/spare-cancellati
 import { SpareAssignmentsSyncModule } from './spare-assignments-sync/spare-assignments-sync.module';
 import { StockTransfersModule } from './stock-transfers/stock-transfers.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
+import { ReservationsModule } from './reservations/reservations.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
     SpareAssignmentsSyncModule,
     StockTransfersModule,
     DeviceIntakesModule,
+    ReservationsModule,
   ],
 })
 export class AppModule { }

@@ -118,4 +118,21 @@ export class StockClientService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`Reingreso de stock de la NC ${documentId} falló: ${this.errorMessage(e)}`);
     }
   }
+
+  reserve(orderId: string, user: { companyId: string; userId: string },
+    lines: { orderLineId: string; productId: string; quantity: number }[]) {
+    return this.call('reservation.create', { dto: { orderId, lines }, user });
+  }
+
+  reservationStatus(orderId: string, user: { companyId: string; userId: string }) {
+    return this.call('reservation.status', { orderId, user });
+  }
+
+  cancelReservation(orderId: string, user: { companyId: string; userId: string }) {
+    return this.call('reservation.cancel', { orderId, user });
+  }
+
+  cancelReservationLine(orderLineId: string, user: { companyId: string; userId: string }) {
+    return this.call('reservation.cancel_line', { orderLineId, user });
+  }
 }
