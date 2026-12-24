@@ -52,3 +52,5 @@ tmp
 
 xml-debug/
 microservices/shopify-sync/*.bat
+microservices/shopify-sync/shopify_token.txt
+ 

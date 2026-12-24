@@ -1,4 +1,11 @@
-import { IsBoolean, IsIn, IsOptional, IsString, Matches } from 'class-validator';
+import {
+    IsArray,
+    IsBoolean,
+    IsIn,
+    IsOptional,
+    IsString,
+    Matches,
+} from 'class-validator';
 import type { ShopifyEnvironment } from '../entities/shopify-credential.entity';
 
 export class UpsertShopifyCredentialDto {
@@ -25,6 +32,12 @@ export class UpsertShopifyCredentialDto {
     @IsOptional()
     @IsString()
     storefrontToken?: string;
+
+    /** Nombres de pasarelas manuales tratadas como pago manual (ej. ['Bank Deposit']) */
+    @IsOptional()
+    @IsArray()
+    @IsString({ each: true })
+    manualGatewayNames?: string[];
 
     @IsOptional()
     @IsBoolean()

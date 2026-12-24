@@ -8,6 +8,20 @@ export interface ProductImageSnapshot {
     isPrimary: boolean;
     createdAt: string;    // ISO, ms
 }
+export interface ProductSpecSnapshot {
+    specDefinitionId: string;
+    code: string;
+    name: string;
+    unit: string | null;
+    value: string | null;
+}
+
+export interface ProductModelSnapshot {
+    id: number;
+    name: string;
+    brand: { id: number; name: string } | null;
+    technicalCodes: string[];
+}
 
 export interface ProductSnapshot {
     id: string;
@@ -26,7 +40,8 @@ export interface ProductSnapshot {
     colorName: string | null;
     qualityId: string | null;
     qualityName: string | null;
-    modelIds: number[];
+    models?: ProductModelSnapshot[];
+    specs?: ProductSpecSnapshot[];
     status: boolean;
     defaults: {
         basePrice: string;

@@ -114,6 +114,7 @@ services:
           ms.inventory.core.spare.cancellation.requested
           ms.client.customer.upserted
           ms.client.billing.upserted
+          ms.inventory.core.product.publish.requested
           ms.order.core.invoice.emission.requested 
         "
 
@@ -677,11 +678,15 @@ services:
       - DB_NAME=${DB_NAME_SHOPIFY_SYNC}
       - RABBIT_URL=amqp://guest:guest@rabbitmq:5672/
       - KAFKA_BOOTSTRAP_SERVERS=${KAFKA_BOOTSTRAP_SERVERS}
-      - SHOPIFY_STORE_DOMAIN=${SHOPIFY_STORE_DOMAIN}
-      - SHOPIFY_ACCESS_TOKEN=${SHOPIFY_ACCESS_TOKEN}
+      - SHOPIFY_STORE_DOMAIN=${SHOPIFY_STORE_DOMAIN} 
       - SHOPIFY_WEBHOOK_SECRET=${SHOPIFY_WEBHOOK_SECRET}
       - SHOPIFY_API_VERSION=${SHOPIFY_API_VERSION}
       - SHOPIFY_CREDENTIALS_ENCRYPTION_KEY=${SHOPIFY_CREDENTIALS_ENCRYPTION_KEY}
+      - AWS_REGION=${AWS_REGION}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - PUBLIC_WEBHOOK_BASE_URL=${PUBLIC_WEBHOOK_BASE_URL}
     networks:
       - backend
     depends_on:
@@ -695,6 +700,7 @@ services:
       timeout: 5s
       retries: 15
       start_period: 60s
+
 networks:
   backend:
 

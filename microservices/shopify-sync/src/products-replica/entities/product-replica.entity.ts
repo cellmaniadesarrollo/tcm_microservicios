@@ -1,4 +1,5 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
+import { ProductModelSnapshot, ProductSpecSnapshot } from '../types/product-snapshot';
 
 /** Réplica de productos de inventory-core. Sin FK: se puede truncar para forzar reconciliación. */
 @Entity('products_replica')
@@ -54,8 +55,13 @@ export class ProductReplica {
     @Column({ name: 'quality_name', type: 'varchar', length: 100, nullable: true })
     qualityName!: string | null;
 
-    @Column({ name: 'model_ids', type: 'int', array: true, default: () => "'{}'" })
-    modelIds!: number[];
+    /** Modelos compatibles: [{ id, name }] */
+    @Column({ type: 'jsonb', default: () => "'[]'" })
+    models!: ProductModelSnapshot[];
+
+    /** Especificaciones: [{ specDefinitionId, code, name, unit, value }] */
+    @Column({ type: 'jsonb', default: () => "'[]'" })
+    specs!: ProductSpecSnapshot[];
 
     @Column({ default: true })
     status!: boolean;

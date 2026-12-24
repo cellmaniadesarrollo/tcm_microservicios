@@ -48,6 +48,9 @@ export class ShopifyCredential {
     @Column({ type: 'text', nullable: true })
     storefrontTokenEnc!: string | null;
 
+    @Column({ type: 'text', array: true, default: () => "ARRAY['Bank Deposit']" })
+    manualGatewayNames!: string[];
+
     @Column({ default: true })
     isActive!: boolean;
 

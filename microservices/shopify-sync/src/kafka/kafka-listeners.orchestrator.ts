@@ -4,6 +4,7 @@ import { KafkaConsumerService } from './kafka.consumer';
 import { CompaniesEventsListener } from '../companies/companies-events.listener';
 import { ProductsEventsListener } from '../products-replica/products-events.listener';
 import { LotsEventsListener } from '../lots-replica/listeners/lots-events.listener';
+import { PublishRequestsListener } from '../shopify-publish-requests/listeners/publish-requests.listener';
 
 @Injectable()
 export class KafkaListenersOrchestrator implements OnModuleInit {
@@ -12,6 +13,7 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
         private readonly companiesListener: CompaniesEventsListener,
         private readonly productsListener: ProductsEventsListener,
         private readonly lotsListener: LotsEventsListener,
+        private readonly publishListener: PublishRequestsListener,
     ) { }
 
     async onModuleInit() {
@@ -25,5 +27,8 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
 
         try { this.lotsListener.registerHandlers(); }
         catch (e) { console.error('❌ Lots handler error:', e); }
+
+        try { this.publishListener.registerHandlers(); }
+        catch (e) { console.error('❌ Publish requests handler error:', e); }
     }
 }
