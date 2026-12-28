@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { firstValueFrom, from } from 'rxjs';
 import { OrderServiceClient } from '../common/microservices/order-service-client';
 import { DeviceIntakesGatewayService } from '../device-intakes/device-intakes.service';
 import { CreatePartSwapGatewayDto } from './dto/create-part-swap-gateway.dto';
@@ -16,9 +17,9 @@ export class PartSwapsGatewayService {
     const list: any = await this.intakes.getComponents(deviceTypeId, user);
     // actualiza la réplica en orders; si falla, el catálogo carga igual
     try {
-      await this.orders.send('sync_part_components', {
+      await firstValueFrom(from(this.orders.send('sync_part_components', {
         companyId: user.companyId, deviceTypeId, components: list,
-      });
+      })));
     } catch (e) {
       console.error('No se pudo sincronizar el catálogo en orders', e);
     }
@@ -61,5 +62,21 @@ export class PartSwapsGatewayService {
 
   candidates(orderId: number, user: Ctx) {
     return this.orders.send('list_part_swap_candidates', { orderId, user });
+  }
+
+  parts(orderId: number, user: Ctx) {
+    return this.orders.send('list_device_parts', { orderId, user });
+  }
+
+  uploadPhoto(file: { mime: string; base64: string }, user: Ctx) {
+    return this.orders.send('upload_part_swap_photo', { file, user });
+  }
+
+  partPhotos(orderId: number, user: Ctx) {
+    return this.orders.send('list_device_part_photos', { orderId, user });
+  }
+
+  addPartPhoto(dto: { orderId: number; componentId: string; key: string }, user: Ctx) {
+    return this.orders.send('add_device_part_photo', { ...dto, user });
   }
 }

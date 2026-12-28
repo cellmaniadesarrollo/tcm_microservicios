@@ -12,6 +12,8 @@ export class IntakeComponentGatewayDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) percentage?: number;
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   @IsOptional() @IsString() @MaxLength(300) photoKey?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => DeviceSpecGatewayDto)
+  specs?: DeviceSpecGatewayDto[];
 }
 
 export class IntakeSupplierGatewayDto {

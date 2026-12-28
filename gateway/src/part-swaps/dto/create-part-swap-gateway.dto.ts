@@ -12,6 +12,8 @@ export class PartSwapItemGatewayDto {
   @IsString() @IsNotEmpty() @MaxLength(80) bIdentifier!: string;
   @IsOptional() @IsString() aNote?: string;
   @IsOptional() @IsString() bNote?: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) aPhotoKey!: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) bPhotoKey!: string;
 }
 
 export class CreatePartSwapGatewayDto {
@@ -27,4 +29,18 @@ export class CreatePartSwapGatewayDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20)
   @ValidateNested({ each: true }) @Type(() => PartSwapItemGatewayDto)
   items?: PartSwapItemGatewayDto[];
+
+  @ValidateIf((o) => o.type === 'DEVICE')
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(2) @IsString({ each: true })
+  aPhotoKeys?: string[];
+
+  @ValidateIf((o) => o.type === 'DEVICE')
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(2) @IsString({ each: true })
+  bPhotoKeys?: string[];
+}
+
+export class AddPartPhotoGatewayDto {
+  @IsInt() orderId!: number;
+  @IsUUID() componentId!: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) key!: string;
 }

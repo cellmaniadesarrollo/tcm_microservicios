@@ -15,6 +15,8 @@ export class PartSwapItemDto {
   @IsString() @IsNotEmpty() @MaxLength(80) bIdentifier!: string;
   @IsOptional() @IsString() aNote?: string;
   @IsOptional() @IsString() bNote?: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) aPhotoKey!: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) bPhotoKey!: string;
 }
 
 export class CreatePartSwapDto {
@@ -29,4 +31,12 @@ export class CreatePartSwapDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20)
   @ValidateNested({ each: true }) @Type(() => PartSwapItemDto)
   items?: PartSwapItemDto[];
+
+  @ValidateIf((o) => o.type === 'DEVICE')
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(2) @IsString({ each: true })
+  aPhotoKeys?: string[];
+
+  @ValidateIf((o) => o.type === 'DEVICE')
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(2) @IsString({ each: true })
+  bPhotoKeys?: string[];
 }

@@ -6,6 +6,12 @@ import {
 import { ComponentCondition, ImeiStatus, IntakeMode } from '../enums/device-intake.enums';
 import { IntakeSupplierData } from '../helpers/intake-supplier.mapper';
 
+// Va primero porque IntakeComponentDto la usa
+export class IntakeSpecDto {
+    @IsUUID() specDefinitionId!: string;
+    @IsOptional() @IsString() @MaxLength(100) value?: string | null;
+}
+
 export class IntakeComponentDto {
     @IsUUID() productNameId!: string;
     @IsEnum(ComponentCondition) condition!: ComponentCondition;
@@ -17,11 +23,9 @@ export class IntakeComponentDto {
     @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) percentage?: number;
     @IsOptional() @IsString() @MaxLength(200) note?: string;
     @IsOptional() @IsString() @MaxLength(300) photoKey?: string;
-}
-
-export class IntakeSpecDto {
-    @IsUUID() specDefinitionId!: string;
-    @IsOptional() @IsString() @MaxLength(100) value?: string | null;
+    /** RAM o ROM de la pieza, cuando se mide en GB. */
+    @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => IntakeSpecDto)
+    specs?: IntakeSpecDto[];
 }
 
 export class CreateDeviceIntakeDto {
