@@ -28,14 +28,14 @@ export class ShopifyProductsGatewayController {
 
     /** Productos de inventario con su estado de publicación en Shopify. */
     @Get()
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     list(@Query() q: ListShopifyProductsQueryDto, @User() user: any) {
         return this.service.list(q, this.ctx(user));
     }
 
     /** Consulta o sincroniza el estado de múltiples productos en Shopify. */
     @Post('status')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     status(
         @Body() dto: UpdateShopifyProductsStatusDto,
         @User() user: any,
@@ -47,7 +47,7 @@ export class ShopifyProductsGatewayController {
 
     /** Quita la publicación (el producto pasa a borrador en Shopify; no se elimina). */
     @Post(':productId/unpublish')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     unpublish(
         @Param('productId', ParseUUIDPipe) productId: string,
         @Query() q: ShopifyCredentialQueryDto,
@@ -58,14 +58,14 @@ export class ShopifyProductsGatewayController {
 
     /** Buscador de productos candidatos a publicar (sin publicar o en borrador). */
     @Get('search')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     search(@Query() q: SearchShopifyProductsQueryDto, @User() user: any) {
         return this.service.search(q, this.ctx(user));
     }
 
     /** Datos para llenar el formulario: valores prellenados, lo ya publicado y las opciones de los selects. */
     @Get(':productId/publish-form')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     formData(
         @Param('productId', ParseUUIDPipe) productId: string,
         @Query() q: ShopifyCredentialQueryDto,
@@ -76,7 +76,7 @@ export class ShopifyProductsGatewayController {
 
     /** Publica o actualiza. Multipart: campo `payload` (JSON) + imágenes nuevas opcionales. */
     @Post(':productId/publish')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     async publish(
         @Param('productId', ParseUUIDPipe) productId: string,
         @Req() request: FastifyRequest,

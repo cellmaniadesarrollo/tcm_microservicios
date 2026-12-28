@@ -16,13 +16,13 @@ export class ShopifyWebhooksGatewayController {
 
     /** Registra (o corrige) las suscripciones de pedidos. Se puede pulsar varias veces. */
     @Post('register')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     register(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.register(q.environment, this.ctx(user));
     }
 
     @Get('status')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     status(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.status(q.environment, this.ctx(user));
     }

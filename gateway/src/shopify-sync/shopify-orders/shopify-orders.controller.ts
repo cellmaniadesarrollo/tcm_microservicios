@@ -14,35 +14,35 @@ export class ShopifyOrdersGatewayController {
     constructor(private readonly service: ShopifyOrdersGatewayService) { }
 
     @Get()
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     list(@Query() q: ListShopifyOrdersQueryDto, @User() user: any) {
         return this.service.list(q, { companyId: user.companyId });
     }
     @Post('sync')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     sync(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.sync(q.environment, { companyId: user.companyId });
     }
 
     @Get('sync-status')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     syncStatus(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.syncStatus(q.environment, { companyId: user.companyId });
     }
     @Get(':id')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     detail(@Param('id', ParseUUIDPipe) id: string, @Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.detail(id, q.environment, this.ctx(user));
     }
 
     @Post(':id/confirm-payment')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     confirmPayment(@Param('id', ParseUUIDPipe) id: string, @Query() q: ShopifyCredentialQueryDto, @User() user: any) {
         return this.service.confirmPayment(id, q.environment, this.ctx(user));
     }
 
     @Post(':id/fulfill')
-    @Groups()
+    @Groups('ECOMMERCE_MANAGER')
     fulfill(
         @Param('id', ParseUUIDPipe) id: string,
         @Query() q: ShopifyCredentialQueryDto,
