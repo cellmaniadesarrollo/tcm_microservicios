@@ -16,6 +16,8 @@ import { Order } from '../order-workflow/entities/order.entity';
 import { BroadcastService } from '../broadcast/broadcast.service';
 import { OrderValidationLockService } from '../order-validation-lock/order-validation-lock.service';
 import { UpdateDeviceImeiDto } from './dto/update-device-imei.dto';
+import { OrderPartComponentsService } from '../order-part-swaps/services/order-part-components.service';
+
 @Injectable()
 export class DevicesService {
   constructor(
@@ -36,6 +38,7 @@ export class DevicesService {
     private readonly orderRepo: Repository<Order>,
     private readonly broadcastService: BroadcastService,
     private readonly orderValidationLockService: OrderValidationLockService,
+    private readonly partComponentsService: OrderPartComponentsService,
   ) { }
 
   async createDevice(data: any) {
@@ -162,6 +165,11 @@ export class DevicesService {
 
         await this.accountRepo.save(accounts);
       }
+
+      // si falla, el dispositivo igual queda creado
+      await this.partComponentsService
+        .asegurarPiezas(savedDevice.device_id, companyId, data.device_type_id)
+        .catch((e) => console.error('No se registraron las piezas:', e.message));
 
       // 5️⃣ Retornar dispositivo completo
       return this.deviceRepo.findOne({

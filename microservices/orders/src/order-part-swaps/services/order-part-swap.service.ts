@@ -9,7 +9,10 @@ import { NoteLogAction, OrderNoteLog } from '../../order-workflow/entities/order
 import { DeviceIMEI } from '../../devices/entities/device_imei.entity';
 import { BroadcastService } from '../../broadcast/broadcast.service';
 import { OrderPartSwap, OrderPartSwapItem, SwapStatus, SwapType } from '../entities/order-part-swap.entity';
+import { DevicePart } from '../entities/device-part.entity';
 import { CreatePartSwapDto } from '../dto/create-part-swap.dto';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
+import { DevicePartPhoto } from '../entities/device-part-photo.entity';
 
 export interface RpcUserContext { userId: string; companyId: string; branchId: string }
 
@@ -37,6 +40,7 @@ export class OrderPartSwapsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly broadcast: BroadcastService,
+    private readonly s3: AwsS3Service,
   ) { }
 
   private async getOrder(m: EntityManager, id: number, user: RpcUserContext) {
@@ -101,6 +105,32 @@ export class OrderPartSwapsService {
     await m.update(Order, b.id, deA);
   }
 
+  // cruza estado y origen de las piezas; aplicarlo dos veces las devuelve
+  private async exchangeParts(m: EntityManager, deviceA: number, deviceB: number, componentIds: string[]) {
+    if (deviceA === deviceB) return;
+
+    // crea como originales las que todavía no estén registradas
+    await m.createQueryBuilder()
+      .insert()
+      .into(DevicePart)
+      .values([deviceA, deviceB].flatMap((deviceId) =>
+        componentIds.map((componentId) => ({ deviceId, componentId, originDeviceId: deviceId }))))
+      .orIgnore()
+      .execute();
+
+    const parts = await m.find(DevicePart, {
+      where: { deviceId: In([deviceA, deviceB]), componentId: In(componentIds) },
+    });
+
+    for (const componentId of componentIds) {
+      const a = parts.find((p) => p.componentId === componentId && p.deviceId === deviceA)!;
+      const b = parts.find((p) => p.componentId === componentId && p.deviceId === deviceB)!;
+      [a.status, b.status] = [b.status, a.status];
+      [a.originDeviceId, b.originDeviceId] = [b.originDeviceId, a.originDeviceId];
+    }
+    await m.save(parts);
+  }
+
   async create(dto: CreatePartSwapDto, user: RpcUserContext) {
     if (dto.orderAId === dto.orderBId) {
       throw new RpcException(new BadRequestException('Elige dos órdenes distintas'));
@@ -108,6 +138,14 @@ export class OrderPartSwapsService {
     const isDevice = dto.type === SwapType.DEVICE;
     if (!isDevice && (!dto.items?.length || dto.items.some((i) => clean(i.aIdentifier) === clean(i.bIdentifier)))) {
       throw new RpcException(new BadRequestException('Cada pieza necesita dos identificadores distintos'));
+    }
+
+    const keys = isDevice
+      ? [...(dto.aPhotoKeys ?? []), ...(dto.bPhotoKeys ?? [])]
+      : dto.items!.flatMap((i) => [i.aPhotoKey, i.bPhotoKey]);
+    const prefix = `part-swaps/${user.companyId}/`;
+    if ((isDevice && keys.length !== 4) || keys.some((k) => !k?.startsWith(prefix))) {
+      throw new RpcException(new BadRequestException('Faltan las fotos de evidencia'));
     }
 
     const { swap, notes } = await this.dataSource.transaction(async (m) => {
@@ -132,6 +170,23 @@ export class OrderPartSwapsService {
         throw new RpcException(new BadRequestException('Las órdenes deben ser del mismo modelo'));
       }
 
+      if (!isDevice) {
+        const ids = In(dto.items!.map((i) => i.componentId));
+        const orderIds = In([a.id, b.id]);
+        const vigente = { company_id: user.companyId, status: SwapStatus.COMPLETED };
+        const repetidas = await m.count(OrderPartSwapItem, {
+          where: [
+            { component_id: ids, swap: { ...vigente, order_a_id: orderIds } },
+            { component_id: ids, swap: { ...vigente, order_b_id: orderIds } },
+          ],
+        });
+        if (repetidas) {
+          throw new RpcException(new ConflictException(
+            'Alguna pieza ya se cambió. Deshaz ese canje antes de volver a cambiarla',
+          ));
+        }
+      }
+
       const isBoard = !isDevice && (dto.items ?? []).some((i) => BOARD_NAMES.includes(clean(i.partName)));
       if ((isDevice || isBoard) && a.device_id === b.device_id) {
         throw new RpcException(new BadRequestException('Las dos órdenes tienen el mismo equipo'));
@@ -150,6 +205,8 @@ export class OrderPartSwapsService {
         device_b_id: b.device_id,
         a_imeis: isDevice || isBoard ? imeisOf(a) : null,
         b_imeis: isDevice || isBoard ? imeisOf(b) : null,
+        a_photo_keys: isDevice ? dto.aPhotoKeys : null,
+        b_photo_keys: isDevice ? dto.bPhotoKeys : null,
         items: (isDevice ? [] : dto.items ?? []).map((i) => m.create(OrderPartSwapItem, {
           component_id: i.componentId,
           product_name_id: i.productNameId,
@@ -160,11 +217,16 @@ export class OrderPartSwapsService {
           b_identifier: clean(i.bIdentifier),
           a_note: i.aNote?.trim() || null,
           b_note: i.bNote?.trim() || null,
+          a_photo_key: i.aPhotoKey,
+          b_photo_key: i.bPhotoKey,
         })),
       }));
 
       if (isDevice) await this.exchangeDevices(m, a, b);
       if (isBoard) await this.exchangeBoard(m, a, b);
+      if (!isDevice) {
+        await this.exchangeParts(m, a.device_id!, b.device_id!, saved.items.map((i) => i.component_id));
+      }
 
       const detail = (mine: 'a' | 'b') => {
         const [antes, ahora] = mine === 'a'
@@ -261,6 +323,10 @@ export class OrderPartSwapsService {
         await this.exchangeBoard(m, a, b);
       }
 
+      if (swap.type === SwapType.PARTS) {
+        await this.exchangeParts(m, swap.device_a_id!, swap.device_b_id!, items.map((i) => i.component_id));
+      }
+
       await m.update(OrderPartSwap, swap.id, {
         status: SwapStatus.REVERTED, reverted_by_id: user.userId,
         reverted_at: new Date(), revert_reason: motivo,
@@ -293,11 +359,20 @@ export class OrderPartSwapsService {
     });
     const numberOf = (id: number) => orders.find((o) => Number(o.id) === Number(id))?.order_number;
 
-    return swaps.map((s) => ({
+    const sign = (k?: string | null) => (k ? this.s3.getPresignedUrl(k) : null);
+
+    return Promise.all(swaps.map(async (s) => ({
       ...s,
       order_a_number: numberOf(s.order_a_id),
       order_b_number: numberOf(s.order_b_id),
-    }));
+      a_photo_urls: await Promise.all((s.a_photo_keys ?? []).map(sign)),
+      b_photo_urls: await Promise.all((s.b_photo_keys ?? []).map(sign)),
+      items: await Promise.all(s.items.map(async (i) => ({
+        ...i,
+        a_photo_url: await sign(i.a_photo_key),
+        b_photo_url: await sign(i.b_photo_key),
+      }))),
+    })));
   }
 
   async candidates(orderId: number, user: RpcUserContext) {
@@ -328,5 +403,90 @@ export class OrderPartSwapsService {
       tipo: o.type?.name ?? '',
       cliente: [o.customer?.firstName, o.customer?.lastName].filter(Boolean).join(' '),
     }));
+  }
+
+  // piezas registradas del equipo de una orden
+  async parts(orderId: number, user: RpcUserContext) {
+    const order = await this.getOrder(this.dataSource.manager, orderId, user);
+    if (!order.device_id) return [];
+
+    const parts = await this.dataSource.getRepository(DevicePart).find({
+      where: { deviceId: order.device_id },
+    });
+    if (!parts.length) return [];
+
+    // última orden de cada equipo de origen, para mostrar su número
+    const orders = await this.dataSource.getRepository(Order).find({
+      where: { company_id: user.companyId, device_id: In(parts.map((p) => p.originDeviceId)) },
+      order: { entry_date: 'DESC' },
+    });
+
+    return parts.map((p) => ({
+      componentId: p.componentId,
+      status: p.status,
+      original: p.originDeviceId === p.deviceId,
+      originOrderNumber: orders.find((o) => o.device_id === p.originDeviceId)?.order_number ?? null,
+    }));
+  }
+
+  async uploadPhoto(file: { mime: string; base64: string }, user: RpcUserContext) {
+    const key = await this.s3.uploadBuffer(
+      Buffer.from(file.base64, 'base64'),
+      `foto.${file.mime.split('/')[1]}`,
+      file.mime,
+      `part-swaps/${user.companyId}/`,
+    );
+    return { key };
+  }
+
+  // equipo de origen de cada pieza instalada en este equipo
+  private async origins(deviceId: number) {
+    const parts = await this.dataSource.getRepository(DevicePart).find({ where: { deviceId } });
+    const map = new Map(parts.map((p) => [p.componentId, p.originDeviceId]));
+    return (componentId: string) => map.get(componentId) ?? deviceId;
+  }
+
+  async partPhotos(orderId: number, user: RpcUserContext) {
+    const order = await this.getOrder(this.dataSource.manager, orderId, user);
+    if (!order.device_id) return [];
+
+    const originOf = await this.origins(order.device_id);
+    const parts = await this.dataSource.getRepository(DevicePart).find({
+      where: { deviceId: order.device_id },
+    });
+    const photos = await this.dataSource.getRepository(DevicePartPhoto).find({
+      where: {
+        company_id: user.companyId,
+        origin_device_id: In([order.device_id, ...parts.map((p) => p.originDeviceId)]),
+      },
+      order: { createdAt: 'ASC' },
+    });
+
+    return Promise.all(photos
+      .filter((f) => originOf(f.component_id) === f.origin_device_id)
+      .map(async (f) => ({
+        id: f.id,
+        componentId: f.component_id,
+        key: f.photo_key,   // <- lo nuevo
+        url: await this.s3.getPresignedUrl(f.photo_key),
+      })));
+  }
+
+  async addPartPhoto(orderId: number, componentId: string, key: string, user: RpcUserContext) {
+    const order = await this.getOrder(this.dataSource.manager, orderId, user);
+    if (!order.device_id || !key.startsWith(`part-swaps/${user.companyId}/`)) {
+      throw new RpcException(new BadRequestException('No se pudo guardar la foto'));
+    }
+
+    const originOf = await this.origins(order.device_id);
+    const saved = await this.dataSource.getRepository(DevicePartPhoto).save({
+      company_id: user.companyId,
+      origin_device_id: originOf(componentId),
+      component_id: componentId,
+      order_id: order.id,
+      photo_key: key,
+      created_by_id: user.userId,
+    });
+    return { id: saved.id, componentId, url: await this.s3.getPresignedUrl(key) };
   }
 }
