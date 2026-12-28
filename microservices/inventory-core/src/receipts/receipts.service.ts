@@ -172,6 +172,7 @@ export interface ListReceiptsQuery {
     sortBy?: ReceiptSortBy;
     sortDir?: 'ASC' | 'DESC';
     includeFilters?: boolean | string;
+    lotCode?: number;
 }
 
 const RECEIPT_SORT: Record<ReceiptSortBy, string> = {
@@ -1339,29 +1340,45 @@ export class ReceiptsService {
             );
         }
 
-        toTokens(query.search).forEach((token, i) => {
-            const key = `t${i}`;
-            const params: Record<string, unknown> = { [key]: `%${escapeLike(token)}%` };
-
+        if (query.lotCode) {
+            const lotCode = Number(query.lotCode);
+            const lotSku = query.search?.trim().toUpperCase();
+            if (!Number.isInteger(lotCode) || lotCode < 1 || !lotSku) {
+                throw bad400('Para buscar por lote se necesita el SKU y un número de lote válido');
+            }
             qb.andWhere(
-                new Brackets((w) => {
-                    w.where(`${norm('s.businessName')} LIKE :${key}`)
-                        .orWhere(`${norm("COALESCE(s.tradeName, '')")} LIKE :${key}`)
-                        .orWhere(`lower(s.identificationNumber) LIKE :${key}`)
-                        .orWhere(`lower(COALESCE(r.documentNumber, '')) LIKE :${key}`)
-                        .orWhere(`${norm('dt.name')} LIKE :${key}`)
-                        .orWhere(lineProductSearchSql(key));
-
-                    // Un entero también puede ser el código del ingreso
-                    if (/^\d{1,9}$/.test(token)) {
-                        w.orWhere(`r.code = :n${i}`);
-                        params[`n${i}`] = Number(token);
-                    }
-                    if (token.length >= MIN_SERIAL_TOKEN) w.orWhere(serialSearchSql(key));
-                }),
+                `EXISTS (SELECT 1 FROM receipt_lines rl
+                         JOIN lots l ON l.id = rl.lot_id
+                         JOIN products p ON p.id = l.product_id
+                         WHERE rl.receipt_id = "r"."id" AND l.company_id = :companyId
+                           AND l.code = :lotCode AND upper(p.sku) = :lotSku)`,
+                { lotCode, lotSku },
             );
-            qb.setParameters(params);
-        });
+        } else {
+            toTokens(query.search).forEach((token, i) => {
+                const key = `t${i}`;
+                const params: Record<string, unknown> = { [key]: `%${escapeLike(token)}%` };
+
+                qb.andWhere(
+                    new Brackets((w) => {
+                        w.where(`${norm('s.businessName')} LIKE :${key}`)
+                            .orWhere(`${norm("COALESCE(s.tradeName, '')")} LIKE :${key}`)
+                            .orWhere(`lower(s.identificationNumber) LIKE :${key}`)
+                            .orWhere(`lower(COALESCE(r.documentNumber, '')) LIKE :${key}`)
+                            .orWhere(`${norm('dt.name')} LIKE :${key}`)
+                            .orWhere(lineProductSearchSql(key));
+
+                        // Un entero también puede ser el código del ingreso
+                        if (/^\d{1,9}$/.test(token)) {
+                            w.orWhere(`r.code = :n${i}`);
+                            params[`n${i}`] = Number(token);
+                        }
+                        if (token.length >= MIN_SERIAL_TOKEN) w.orWhere(serialSearchSql(key));
+                    }),
+                );
+                qb.setParameters(params);
+            });
+        }
 
         const total = await qb.getCount();
 
@@ -1409,6 +1426,16 @@ export class ReceiptsService {
             this.loadUsers(rows.map((r) => r.createdById), companyId),
         ]);
 
+        const lotRows: { receiptId: string; lineNo: number; lotCode: number }[] = receiptIds.length
+            ? await this.dataSource.query(
+                `SELECT rl.receipt_id AS "receiptId", rl.line_no AS "lineNo", l.code AS "lotCode"
+                 FROM receipt_lines rl JOIN lots l ON l.id = rl.lot_id
+                 WHERE rl.receipt_id = ANY($1::uuid[])`,
+                [receiptIds],
+            )
+            : [];
+        const lotByLine = new Map(lotRows.map((x) => [`${x.receiptId}:${x.lineNo}`, x.lotCode]));
+
         const includeFilters = query.includeFilters === true || query.includeFilters === 'true';
         return {
             items: rows.map((r) => ({
@@ -1428,7 +1455,10 @@ export class ReceiptsService {
                 hasDocument: r.hasDocument === true || r.hasDocument === 't',
                 documents: documentByReceipt.get(r.id) ?? [],
                 document: documentByReceipt.get(r.id)?.[0] ?? null,   // compat con el front actual
-                products: linesByReceipt.get(r.id) ?? [],
+                products: (linesByReceipt.get(r.id) ?? []).map((p) => ({
+                    ...p,
+                    lotCode: lotByLine.get(`${r.id}:${p.lineNo}`) ?? null,
+                })),
                 createdAt: r.createdAt,
                 createdById: r.createdById,
                 createdBy: usersById.get(r.createdById) ?? null,
