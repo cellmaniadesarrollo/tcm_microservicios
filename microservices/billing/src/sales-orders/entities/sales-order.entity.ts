@@ -11,7 +11,7 @@ export class SalesOrder {
     @Column({ name: 'company_id', type: 'uuid' }) companyId!: string;
     @Column({ type: 'int' }) number!: number;
     @Column({ name: 'client_request_id', type: 'uuid' }) clientRequestId!: string;
-    @Column({ name: 'customer_id', type: 'int' }) customerId!: number;
+    @Column({ name: 'customer_id', type: 'varchar', length: 50 }) customerId!: string;
     @Column({ name: 'customer_name', length: 200 }) customerName!: string;
     /** Precio final, IVA incluido. */
     @Column({ type: 'numeric', precision: 12, scale: 2 }) total!: string;
@@ -51,7 +51,7 @@ export class SalesOrderPayment {
     @Column({ name: 'order_id', type: 'uuid' }) orderId!: string;
     @Column({ name: 'client_request_id', type: 'uuid' }) clientRequestId!: string;
     @Column({ type: 'numeric', precision: 12, scale: 2 }) amount!: string;
-    @Column({ type: 'enum', enum: OrderPaymentMethod }) method!: OrderPaymentMethod;
+        @Column({ type: 'varchar', length: 2 }) method!: string;
     @Column({ type: 'varchar', length: 100, nullable: true }) reference!: string | null;
     /** Quién cobró y cuándo: los pone el servidor. */
     @Column({ name: 'collected_by_id', type: 'uuid' }) collectedById!: string;

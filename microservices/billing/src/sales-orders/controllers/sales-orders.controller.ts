@@ -1,9 +1,11 @@
-import { Controller } from '@nestjs/common';
+import { Controller, Logger } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { CreateOrderInput, OrderLineInput, PaymentInput, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
 
 @Controller()
 export class SalesOrdersController {
+    private readonly logger = new Logger(SalesOrdersController.name);
+
     constructor(private readonly service: SalesOrdersService) { }
 
     @MessagePattern({ cmd: 'sales_order.create' })
@@ -22,8 +24,13 @@ export class SalesOrdersController {
     }
 
     @MessagePattern({ cmd: 'sales_order.add_payment' })
-    addPayment(@Payload() d: { id: string; dto: PaymentInput; user: UserCtx }) {
-        return this.service.addPayment(d.id, d.dto, d.user);
+    async addPayment(@Payload() d: { id: string; dto: PaymentInput; user: UserCtx }) {
+        try {
+            return await this.service.addPayment(d.id, d.dto, d.user);
+        } catch (e: any) {
+            this.logger.error(`Abono del pedido ${d.id}: ${e?.message}`, e?.stack);
+            throw e;
+        }
     }
 
     @MessagePattern({ cmd: 'sales_order.void_payment' })

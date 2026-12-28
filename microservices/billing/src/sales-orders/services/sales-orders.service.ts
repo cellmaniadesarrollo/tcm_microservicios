@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { StockClientService } from '../../documents/services/stock-client.service';
 import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
 import {
-    OrderPaymentMethod, SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus,
+    SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus,
 } from '../entities/sales-order.entity';
 
 export interface UserCtx { userId: string; companyId: string }
@@ -13,17 +13,18 @@ export interface OrderLineInput {
     productId?: string; description: string; quantity: number; unitPrice: number;
 }
 export interface CreateOrderInput {
-    clientRequestId: string; customerId: number; customerName: string; notes?: string;
+    clientRequestId: string; customerId: string; customerName: string; notes?: string;
     lines: OrderLineInput[];
 }
 export interface PaymentInput {
-    clientRequestId: string; amount: number; method: OrderPaymentMethod; reference?: string;
+    clientRequestId: string; amount: number; method: string; reference?: string;
 }
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const cents = (v: number | string) => Math.round(Number(v) * 100);
 const money = (c: number) => (c / 100).toFixed(2);
 const IVA = Number(process.env.IVA_RATE ?? 15);
+const SRI_PAYMENT_CODES = ['01', '15', '16', '17', '18', '19', '20', '21'];
 
 @Injectable()
 export class SalesOrdersService {
@@ -58,10 +59,27 @@ export class SalesOrdersService {
     }
 
     async list(user: UserCtx) {
-        const items = await this.ds.getRepository(SalesOrder).find({
+        const orders = await this.ds.getRepository(SalesOrder).find({
             where: { companyId: user.companyId }, order: { number: 'DESC' }, take: 100,
         });
-        return { items };
+        if (!orders.length) return { items: [] };
+
+        const orderId = In(orders.map((o) => o.id));
+        const lines = await this.ds.manager.find(SalesOrderLine, { where: { orderId, replacedAt: IsNull() } });
+        const payments = await this.ds.manager.find(SalesOrderPayment, { where: { orderId } });
+
+        return {
+            items: orders.map((o) => {
+                const paidC = this.sumPaid(payments.filter((p) => p.orderId === o.id));
+                return {
+                    ...o,
+                    description: lines.filter((l) => l.orderId === o.id)
+                        .map((l) => `${l.quantity} x ${l.description}`).join(', '),
+                    paidTotal: money(paidC),
+                    balance: money(cents(o.total) - paidC),
+                };
+            }),
+        };
     }
 
     /** Detalle, pagos y estado. Reintenta la reserva y fija el precio real. */
@@ -125,7 +143,7 @@ export class SalesOrdersService {
         const amountC = cents(dto.amount);
         if (!(amountC > 0)) throw bad('El monto debe ser mayor a 0');
         if (!dto.clientRequestId) throw bad('Falta el identificador de la solicitud');
-        if (!Object.values(OrderPaymentMethod).includes(dto.method)) throw bad('Forma de pago no válida');
+        if (!SRI_PAYMENT_CODES.includes(dto.method)) throw bad('Forma de pago no válida');
 
         await this.findOne(orderId, user); // cobra contra el precio actualizado
 

@@ -4,6 +4,9 @@ import {
     IsString, IsUUID, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
+/** Códigos de forma de pago del SRI, los mismos de facturación. */
+export const SRI_PAYMENT_CODES = ['01', '15', '16', '17', '18', '19', '20', '21'];
+
 export class OrderLineDto {
     @IsOptional() @IsInt() brandId?: number;
     @IsOptional() @IsString() @MaxLength(100) brandName?: string;
@@ -18,7 +21,7 @@ export class OrderLineDto {
 
 export class CreateSalesOrderDto {
     @IsUUID() clientRequestId!: string;
-    @IsInt() customerId!: number;
+    @IsString() @IsNotEmpty() @MaxLength(50) customerId!: string;
     @IsString() @IsNotEmpty() @MaxLength(200) customerName!: string;
     @IsOptional() @IsString() @MaxLength(500) notes?: string;
     @IsArray() @ArrayNotEmpty() @ValidateNested({ each: true }) @Type(() => OrderLineDto)
@@ -28,7 +31,7 @@ export class CreateSalesOrderDto {
 export class AddOrderPaymentDto {
     @IsUUID() clientRequestId!: string;
     @IsNumber({ maxDecimalPlaces: 2 }) @IsPositive() amount!: number;
-    @IsIn(['CASH', 'TRANSFER', 'CARD', 'CHECK', 'OTHER']) method!: string;
+    @IsIn(SRI_PAYMENT_CODES) method!: string;
     @IsOptional() @IsString() @MaxLength(100) reference?: string;
 }
 
