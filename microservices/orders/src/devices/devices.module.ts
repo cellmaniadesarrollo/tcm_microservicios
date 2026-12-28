@@ -11,10 +11,11 @@ import { AwsS3Module } from '../aws-s3/aws-s3.module';
 import { Order } from '../order-workflow/entities/order.entity';
 import { BroadcastModule } from '../broadcast/broadcast.module';
 import { OrderValidationLockModule } from '../order-validation-lock/order-validation-lock.module';
+import { OrderPartSwapsModule } from '../order-part-swaps/order-part-swap.module';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Device, DeviceAccount, DeviceIMEI, FindingProcedure,
-    Attachment, Order]), AwsS3Module, BroadcastModule, OrderValidationLockModule],
+    Attachment, Order]), AwsS3Module, BroadcastModule, OrderValidationLockModule, OrderPartSwapsModule],
   controllers: [DevicesController],
   providers: [DevicesService],
   exports: [DevicesService]

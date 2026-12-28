@@ -16,7 +16,7 @@ export class OrderPartComponent {
   @Column({ type: 'varchar' }) label!: string;
 
   @Column({ default: true }) has_value!: boolean;
-  @Column({ default: false }) has_percentag!: boolean;
+  @Column({ default: false }) has_percentage!: boolean;
   @Column({ type: 'varchar', length: 10, default: 'PERCENT' }) measure_unit!: string;
   @Column({ default: false }) requires_photo!: boolean;
   @Column({ default: true }) registers_stock!: boolean;
