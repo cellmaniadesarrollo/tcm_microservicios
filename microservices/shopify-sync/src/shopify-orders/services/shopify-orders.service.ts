@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { ShopifyOrder } from '../entities/shopify-order.entity';
 import { ShopifyOrderLine } from '../entities/shopify-order-line.entity';
 
@@ -36,7 +35,7 @@ export class ShopifyOrdersService {
     ) { }
 
     /** Crea o actualiza la orden desde un payload de webhook. Idempotente y tolerante al desorden. */
-    async upsertFromWebhook(companyId: string, env: ShopifyEnvironment, p: any, manualNames: string[]) {
+    async upsertFromWebhook(companyId: string, p: any, manualNames: string[]) {
         const gid: string | undefined = p?.admin_graphql_api_id;
         if (!gid) throw new Error('Payload sin admin_graphql_api_id');
 
@@ -58,9 +57,9 @@ export class ShopifyOrdersService {
 
         return this.orders.manager.transaction(async (em) => {
             // Serializa eventos de la misma orden (create + paid llegan casi juntos)
-            await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${companyId}:${env}:${gid}`]);
+            await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${companyId}:${gid}`]);
 
-            let o = await em.findOne(ShopifyOrder, { where: { companyId, environment: env, shopifyOrderId: gid } });
+            let o = await em.findOne(ShopifyOrder, { where: { companyId, shopifyOrderId: gid } });
 
             // Datos del cliente que trae este payload (null si el origen no tiene permiso para verlos)
             const incoming = {
@@ -84,7 +83,7 @@ export class ShopifyOrdersService {
                 return { skipped: true, orderId: o.id };
             }
 
-            o ??= em.create(ShopifyOrder, { companyId, environment: env, shopifyOrderId: gid });
+            o ??= em.create(ShopifyOrder, { companyId, shopifyOrderId: gid });
             Object.assign(o, {
                 name: p.name ?? `#${p.order_number}`,
                 orderNumber: p.order_number ?? null,
@@ -131,7 +130,7 @@ export class ShopifyOrdersService {
         });
     }
 
-    async list(companyId: string, environment: ShopifyEnvironment, q: OrderListQuery = {}) {
+    async list(companyId: string, q: OrderListQuery = {}) {
         const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
         const offset = Math.max(Number(q.offset) || 0, 0);
         const search = q.search?.trim();
@@ -139,7 +138,7 @@ export class ShopifyOrdersService {
         const base = () =>
             this.orders
                 .createQueryBuilder('o')
-                .where('o.companyId = :companyId AND o.environment = :environment', { companyId, environment });
+                .where('o.companyId = :companyId', { companyId });
 
         const filtered = base();
         if (q.filter && COND[q.filter]) filtered.andWhere(COND[q.filter]);

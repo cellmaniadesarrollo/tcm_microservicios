@@ -13,7 +13,8 @@ services:
     command: ["npm", "run", "start:dev"]
     env_file: [../.env]
     environment:
-      - NODE_ENV=development
+      - NODE_ENV=production
+      #- NODE_ENV=development
       - PORT=3000
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - DB_HOST=${DB_HOST}
@@ -32,6 +33,8 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_BUCKET_NAME=${AWS_BUCKET_NAME} 
       - PUBLIC_WEBHOOK_BASE_URL=${PUBLIC_WEBHOOK_BASE_URL}
+      - SHOPIFY_CHANNELS=${SHOPIFY_CHANNELS}
+      - SHOPIFY_AUTOPUBLISH_ENABLED=${SHOPIFY_AUTOPUBLISH_ENABLED}
     networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3000,path:'/health'}, r => process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\""]

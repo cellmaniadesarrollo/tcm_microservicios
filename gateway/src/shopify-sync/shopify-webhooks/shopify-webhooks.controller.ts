@@ -1,8 +1,7 @@
-import { Controller, Get, Post, Query } from '@nestjs/common';
+import { Controller, Get, Post } from '@nestjs/common';
 import { Auth } from '../../common/auth/decorators/auth.decorator';
 import { Groups } from '../../common/auth/decorators/groups.decorator';
 import { User } from '../../common/auth/decorators/user.decorator';
-import { ShopifyCredentialQueryDto } from '../dto/shopify-credential-query.dto';
 import { ShopifyWebhooksGatewayService } from './shopify-webhooks.service';
 
 @Controller('shopify/webhooks')
@@ -17,13 +16,13 @@ export class ShopifyWebhooksGatewayController {
     /** Registra (o corrige) las suscripciones de pedidos. Se puede pulsar varias veces. */
     @Post('register')
     @Groups('ECOMMERCE_MANAGER')
-    register(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.register(q.environment, this.ctx(user));
+    register(@User() user: any) {
+        return this.service.register(this.ctx(user));
     }
 
     @Get('status')
     @Groups('ECOMMERCE_MANAGER')
-    status(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.status(q.environment, this.ctx(user));
+    status(@User() user: any) {
+        return this.service.status(this.ctx(user));
     }
 }

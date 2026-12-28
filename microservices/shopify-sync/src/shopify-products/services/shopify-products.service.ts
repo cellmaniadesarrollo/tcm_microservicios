@@ -6,13 +6,18 @@ import sanitizeHtml from 'sanitize-html';
 import { ProductsReplicaService } from '../../products-replica/products-replica.service';
 import { InventoryStockService } from './inventory-stock.service';
 import { ShopifyProductLink } from '../entities/shopify-product-link.entity';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { PublishRequest } from '../../shopify-publish-requests/entities/publish-request.entity';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 import { ProductImageReplica } from '../../products-replica/entities/product-image-replica.entity';
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
 import { ShopifyMetaService } from './shopify-meta.service';
+import {
+    findDefaultLocationId,
+    findDefaultPublicationIds,
+    requireDefaultLocationId,
+    requireDefaultPublicationIds,
+} from '../constants/shopify-defaults';
 
 export interface SearchQuery {
     search?: string;
@@ -77,24 +82,12 @@ const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
  * unpublish(): pasa el producto a DRAFT y lo saca de los canales. No borra.
  * syncStock(): actualiza solo el stock (sin tocar precio, imágenes, etc.).
  *
- * ENTORNO TESTING (empresa e72d7d55-a99f-46d5-999e-21af4c5e4831 / development)
- * - Ubicación: el stock DEBE ir a "Shop location", la que valida el carrito
- *   de la landing. No usar "My Custom Location"
- *   (gid://shopify/Location/85009662023): el stock quedaba ahí y el carrito
- *   lo veía agotado.
- * - Canales: "Teamcellmania Test Headless" (obligatorio, es el de la landing)
- *   y "Online Store" (opcional). `productSet` NO publica en canales por sí
- *   solo, por eso se usa `publishablePublish`.
+ * Canales y ubicación predeterminados: ver ../constants/shopify-defaults.
+ * `productSet` NO publica en canales por sí solo, por eso se usa
+ * `publishablePublish`.
  *
- * TODO al pulir:
- * - Mover TEST_LOCATION_ID y TEST_PUBLICATION_IDS a ShopifyCredential
- *   `locationId`, `publicationIds`), elegibles desde la pantalla de
- *   credenciales listando `locations` y `publications`.
- * - Sin fallback a `locations(first: 1)`: si no hay ubicación configurada,
- *   lanzar error claro.
- * - Mapear peso `inventoryItem.measurement`) si el ERP lo tiene.
- * - Scopes del token Admin: read_locations, write_inventory,
- *   read_publications, write_publications, write_products.
+ * Scopes del token Admin: read_locations, write_inventory,
+ * read_publications, write_publications, write_products.
  */
 
 export interface SerializedFile {
@@ -129,13 +122,6 @@ const MAX_STATUS_IDS = 200;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENDOR = 'TeamCellMania';
 const COUNTRY_OF_ORIGIN = 'EC';
-
-// TODO: mover a ShopifyCredential (locationId / publicationIds)
-const TEST_LOCATION_ID = 'gid://shopify/Location/85009629255'; // Shop location
-const TEST_PUBLICATION_IDS = [
-    'gid://shopify/Publication/224846512199', // Teamcellmania Test Headless (landing)
-    'gid://shopify/Publication/224397131847', // Online Store
-];
 
 const WEIGHT_SPEC_CODES = ['PESO', 'WEIGHT']; // ajusta al código real de tu spec
 const FORM_IMAGE_TTL_SECONDS = 60 * 60; // Shopify descarga las imágenes de forma asíncrona
@@ -264,8 +250,8 @@ export class ShopifyProductsService {
         }
     }
 
-    private async liveMedia(companyId: string, env: ShopifyEnvironment, shopifyProductId: string): Promise<LiveMedia[]> {
-        const d = await this.gql.request<any>(companyId, env, PRODUCT_MEDIA, { id: shopifyProductId });
+    private async liveMedia(companyId: string, shopifyProductId: string): Promise<LiveMedia[]> {
+        const d = await this.gql.request<any>(companyId, PRODUCT_MEDIA, { id: shopifyProductId });
         return (d.product?.media?.nodes ?? [])
             .filter((m: any) => m.mediaContentType === 'IMAGE')
             .map((m: any) => ({ id: m.id, url: m.image?.url ?? null }));
@@ -277,7 +263,7 @@ export class ShopifyProductsService {
      * están en Shopify. INCOMPLETE (a medias) no se lista.
      * Devuelve también los filtros para los selects y una imagen firmada (30 min) de S3.
      */
-    async list(companyId: string, environment: ShopifyEnvironment, q: ListQuery = {}) {
+    async list(companyId: string, q: ListQuery = {}) {
         const status = q.status?.trim() || undefined;
         if (status && !(LISTED_STATUSES as readonly string[]).includes(status)) {
             throw new RpcException(
@@ -296,7 +282,7 @@ export class ShopifyProductsService {
             this.links
                 .createQueryBuilder('l')
                 .innerJoin(ProductReplica, 'p', 'p.id = l.productId AND p.companyId = l.companyId')
-                .where('l.companyId = :companyId AND l.environment = :environment', { companyId, environment })
+                .where('l.companyId = :companyId', { companyId })
                 .andWhere('l.publishStatus IN (:...listed)', { listed: LISTED_STATUSES });
 
         const filtered = base();
@@ -338,7 +324,7 @@ export class ShopifyProductsService {
         ]);
 
         const [thumbs, images] = await Promise.all([
-            this.shopifyThumbs(companyId, environment, rows.map((r: any) => r.shopifyProductId)),
+            this.shopifyThumbs(companyId, rows.map((r: any) => r.shopifyProductId)),
             this.products.getPrimaryImages(rows.map((r: any) => r.productId)),
         ]);
         // Shopify manda; el ERP (S3 firmada) solo es respaldo y se firma solo si hace falta
@@ -390,7 +376,7 @@ export class ShopifyProductsService {
      * - requestState: de la ÚLTIMA solicitud por Kafka; PENDING = se está publicando,
      *   FAILED = agotó reintentos, null = sin solicitud o ya terminada.
      */
-    async status(companyId: string, environment: ShopifyEnvironment, productIds: string[]) {
+    async status(companyId: string, productIds: string[]) {
         const ids = [...new Set((productIds ?? []).map((x) => String(x).trim()))];
         if (!ids.length) {
             throw new RpcException(new BadRequestException('Debes enviar al menos un productId'));
@@ -405,11 +391,11 @@ export class ShopifyProductsService {
         }
 
         const [links, latest] = await Promise.all([
-            this.links.find({ where: { companyId, environment, productId: In(ids) } }),
+            this.links.find({ where: { companyId, productId: In(ids) } }),
             this.requests
                 .createQueryBuilder('r')
                 .distinctOn(['r.productId'])
-                .where('r.companyId = :companyId AND r.environment = :environment', { companyId, environment })
+                .where('r.companyId = :companyId', { companyId })
                 .andWhere('r.productId IN (:...ids)', { ids })
                 .orderBy('r.productId')
                 .addOrderBy('r.createdAt', 'DESC')
@@ -435,19 +421,17 @@ export class ShopifyProductsService {
     publish(
         companyId: string,
         productId: string,
-        environment: ShopifyEnvironment,
         files: SerializedFile[] = [],
         opts: { status?: 'ACTIVE' | 'DRAFT'; description?: string } = {},
     ) {
-        return this.withLock(`${companyId}:${environment}:${productId}`, () =>
-            this.publishUnlocked(companyId, productId, environment, files, opts),
+        return this.withLock(`${companyId}:${productId}`, () =>
+            this.publishUnlocked(companyId, productId, files, opts),
         );
     }
 
     private async publishUnlocked(
         companyId: string,
         productId: string,
-        environment: ShopifyEnvironment,
         files: SerializedFile[],
         opts: { status?: 'ACTIVE' | 'DRAFT'; description?: string },
     ) {
@@ -460,7 +444,7 @@ export class ShopifyProductsService {
         }
 
         // BLINDAJE: esta vía (Kafka) nunca edita. Solo crea o reintenta un INCOMPLETE.
-        const existing = await this.links.findOne({ where: { companyId, environment, productId } });
+        const existing = await this.links.findOne({ where: { companyId, productId } });
         if (existing && existing.publishStatus !== 'INCOMPLETE') {
             throw new RpcException(
                 new ConflictException(
@@ -481,9 +465,12 @@ export class ShopifyProductsService {
             throw new RpcException(new BadRequestException('El producto no tiene precio base válido'));
         }
 
-        const locationId = TEST_LOCATION_ID; // se ignora el locationId guardado para poder corregirlo al republicar
+        // Se resuelven antes de crear nada en Shopify: si falta un canal, falla aquí
+        const meta = await this.meta.get(companyId);
+        const locationId = requireDefaultLocationId(meta.locations);
+        const publicationIds = requireDefaultPublicationIds(meta.publications);
         const quantity = await this.stock.getAvailable(companyId, productId);
-        const media = await this.uploadImages(companyId, environment, files);
+        const media = await this.uploadImages(companyId, files);
 
         const input: Record<string, unknown> = {
             title: product.name,
@@ -520,7 +507,7 @@ export class ShopifyProductsService {
         };
         if (media.length) input['files'] = media;
 
-        const data = await this.gql.request<any>(companyId, environment, PRODUCT_SET, {
+        const data = await this.gql.request<any>(companyId, PRODUCT_SET, {
             input,
             identifier: existing ? { id: existing.shopifyProductId } : undefined,
         });
@@ -532,7 +519,7 @@ export class ShopifyProductsService {
         // El link se guarda apenas existe el producto en Shopify: si algo falla
         // más abajo, el reintento actualiza este producto en vez de crear otro
         const oldLocationId = existing?.locationId;
-        const link = existing ?? this.links.create({ companyId, environment, productId });
+        const link = existing ?? this.links.create({ companyId, productId });
         link.shopifyProductId = sp.id;
         link.shopifyVariantId = variant.id;
         link.inventoryItemId = variant.inventoryItem.id;
@@ -541,15 +528,15 @@ export class ShopifyProductsService {
         await this.links.save(link);
 
         // productSet no publica en canales: se hace aquí
-        const pub = await this.gql.request<any>(companyId, environment, PUBLISH, {
+        const pub = await this.gql.request<any>(companyId, PUBLISH, {
             id: sp.id,
-            input: TEST_PUBLICATION_IDS.map((publicationId) => ({ publicationId })),
+            input: publicationIds.map((publicationId) => ({ publicationId })),
         });
         this.throwUserErrors(pub.publishablePublish.userErrors);
 
         // Si el producto estaba en otra ubicación, se deja en 0 (no es fatal si falla)
         if (oldLocationId && oldLocationId !== locationId) {
-            await this.zeroOldLocation(companyId, environment, link.inventoryItemId, oldLocationId);
+            await this.zeroOldLocation(companyId, link.inventoryItemId, oldLocationId);
         }
 
         // Lo que no se envió en esta llamada se considera ya presente si antes no estaba marcado como faltante
@@ -576,15 +563,15 @@ export class ShopifyProductsService {
     }
 
     // ───────── Datos para armar el formulario de publicación ─────────
-    async getPublishForm(companyId: string, environment: ShopifyEnvironment, productId: string) {
+    async getPublishForm(companyId: string, productId: string) {
         const product = await this.products.findOne(companyId, productId);
         if (!product) throw new RpcException(new NotFoundException('Producto no encontrado en esta compañía'));
 
         const [link, stock, images, meta] = await Promise.all([
-            this.links.findOne({ where: { companyId, environment, productId } }),
+            this.links.findOne({ where: { companyId, productId } }),
             this.stock.getAvailable(companyId, productId),
             this.products.getImages(productId),
-            this.meta.get(companyId, environment),
+            this.meta.get(companyId),
         ]);
         const urls = await Promise.all(images.map((i: any) => this.signImage(i)));
         const urlOf = new Map<string, string | null>(images.map((img: any, i: number) => [img.id, urls[i]] as [string, string | null]));
@@ -592,7 +579,7 @@ export class ShopifyProductsService {
         // Galería: si ya existe en Shopify, manda lo que hay allá (en vivo); si no, las del ERP
         const stored: StoredImage[] = link?.lastPayload?.images ?? [];
         const gallery: { ref: ImageRef; erpImageId: string | null; url: string | null }[] = link
-            ? (await this.liveMedia(companyId, environment, link.shopifyProductId)).map((m) => ({
+            ? (await this.liveMedia(companyId, link.shopifyProductId)).map((m) => ({
                 ref: { kind: 'shopify', mediaId: m.id } as ImageRef,
                 erpImageId: stored.find((s) => s.mediaId === m.id)?.erpImageId ?? null,
                 url: m.url,
@@ -616,12 +603,8 @@ export class ShopifyProductsService {
                 ? { value: wValue, unit: wUnit === 'g' ? 'GRAMS' : 'KILOGRAMS' }
                 : null;
 
-        // Defaults de ubicación/canales: solo si existen en Shopify (TODO: mover a ShopifyCredential)
-        const defLocation =
-            meta.locations.find((l: any) => l.id === TEST_LOCATION_ID)?.id ??
-            meta.locations.find((l: any) => l.fulfillsOnlineOrders)?.id ??
-            null;
-        const defPublications = TEST_PUBLICATION_IDS.filter((id) => meta.publications.some((p: any) => p.id === id));
+        const defLocation = findDefaultLocationId(meta.locations);
+        const defPublications = findDefaultPublicationIds(meta.publications);
 
         const tags = [
             ...new Set(
@@ -660,6 +643,7 @@ export class ShopifyProductsService {
         const saved = link?.lastPayload?.form as Partial<PublishFormInput> | undefined;
         const form: PublishFormInput = { ...base, ...(saved ?? {}), images: gallery.map((g) => g.ref) };
         form.quantity = Math.min(Number(form.quantity) || 0, stock); // nunca más que el ERP
+        if (!form.publicationIds?.length) form.publicationIds = defPublications;
 
         return {
             product: { productId, sku: product.sku, name: product.name, active: product.status },
@@ -701,19 +685,17 @@ export class ShopifyProductsService {
     publishFromForm(
         companyId: string,
         productId: string,
-        environment: ShopifyEnvironment,
         form: PublishFormInput,
         files: SerializedFile[] = [],
     ) {
-        return this.withLock(`${companyId}:${environment}:${productId}`, () =>
-            this.publishFromFormUnlocked(companyId, productId, environment, form, files),
+        return this.withLock(`${companyId}:${productId}`, () =>
+            this.publishFromFormUnlocked(companyId, productId, form, files),
         );
     }
 
     private async publishFromFormUnlocked(
         companyId: string,
         productId: string,
-        environment: ShopifyEnvironment,
         form: PublishFormInput,
         files: SerializedFile[],
     ) {
@@ -732,14 +714,18 @@ export class ShopifyProductsService {
         if (form.cost != null && !(Number(form.cost) >= 0)) throw bad('Costo inválido');
 
         const [meta, erpStock, erpImages, existing] = await Promise.all([
-            this.meta.get(companyId, environment),
+            this.meta.get(companyId),
             this.stock.getAvailable(companyId, productId),
             this.products.getImages(productId),
-            this.links.findOne({ where: { companyId, environment, productId } }),
+            this.links.findOne({ where: { companyId, productId } }),
         ]);
 
         if (!meta.locations.some((l: any) => l.id === form.locationId)) throw bad('Ubicación inválida o inactiva');
-        const pubIds = [...new Set(form.publicationIds ?? [])];
+        // Sin canales seleccionados van los predeterminados (un archivado no usa canales)
+        const selected = [...new Set(form.publicationIds ?? [])];
+        const pubIds = selected.length || form.status === 'ARCHIVED'
+            ? selected
+            : requireDefaultPublicationIds(meta.publications);
         if (pubIds.some((id) => !meta.publications.some((p: any) => p.id === id))) throw bad('Canal de venta inválido');
         const collectionIds = [...new Set(form.collectionIds ?? [])];
         if (collectionIds.some((id) => !meta.collections.some((c: any) => c.id === id))) throw bad('Colección inválida');
@@ -764,7 +750,7 @@ export class ShopifyProductsService {
         }
 
         const stored: StoredImage[] = existing?.lastPayload?.images ?? [];
-        const live = existing ? await this.liveMedia(companyId, environment, existing.shopifyProductId) : [];
+        const live = existing ? await this.liveMedia(companyId, existing.shopifyProductId) : [];
         const liveIds = new Set(live.map((m) => m.id));
 
         let entries: ImageEntry[] | null = null;
@@ -807,7 +793,7 @@ export class ShopifyProductsService {
                 }
             }
 
-            const uploaded = await this.uploadImages(companyId, environment, uploads);
+            const uploaded = await this.uploadImages(companyId, uploads);
             filesInput = entries.map((e) =>
                 e.keepId ? { id: e.keepId, contentType: 'IMAGE' } : e.src ? e.src : uploaded[e.uploadSlot!],
             );
@@ -860,7 +846,7 @@ export class ShopifyProductsService {
         };
         if (filesInput && (filesInput.length || existing)) input['files'] = filesInput; // [] en existente = borrar todas
 
-        const data = await this.gql.request<any>(companyId, environment, PRODUCT_SET, {
+        const data = await this.gql.request<any>(companyId, PRODUCT_SET, {
             input,
             identifier: existing ? { id: existing.shopifyProductId } : undefined,
         });
@@ -888,7 +874,7 @@ export class ShopifyProductsService {
         // Link apenas existe el producto. En un producto ya publicado NO se baja a INCOMPLETE
         const oldLocationId = existing?.locationId;
         const prevPubs: string[] = (existing?.lastPayload?.form?.publicationIds as string[]) ?? [];
-        const link = existing ?? this.links.create({ companyId, environment, productId });
+        const link = existing ?? this.links.create({ companyId, productId });
         link.shopifyProductId = sp.id;
         link.shopifyVariantId = variant.id;
         link.inventoryItemId = variant.inventoryItem.id;
@@ -900,7 +886,7 @@ export class ShopifyProductsService {
         // Canales: publicar los elegidos y retirar los que se desmarcaron (archivado = sin canales)
         const wanted = form.status === 'ARCHIVED' ? [] : pubIds;
         if (wanted.length) {
-            const pub = await this.gql.request<any>(companyId, environment, PUBLISH, {
+            const pub = await this.gql.request<any>(companyId, PUBLISH, {
                 id: sp.id,
                 input: wanted.map((publicationId) => ({ publicationId })),
             });
@@ -908,7 +894,7 @@ export class ShopifyProductsService {
         }
         const remove = prevPubs.filter((id) => !wanted.includes(id));
         if (remove.length) {
-            const out = await this.gql.request<any>(companyId, environment, UNPUBLISH, {
+            const out = await this.gql.request<any>(companyId, UNPUBLISH, {
                 id: sp.id,
                 input: remove.map((publicationId) => ({ publicationId })),
             });
@@ -916,7 +902,7 @@ export class ShopifyProductsService {
         }
 
         if (oldLocationId && oldLocationId !== form.locationId) {
-            await this.zeroOldLocation(companyId, environment, link.inventoryItemId, oldLocationId);
+            await this.zeroOldLocation(companyId, link.inventoryItemId, oldLocationId);
         }
 
         // ── Estado final ──
@@ -954,8 +940,8 @@ export class ShopifyProductsService {
     }
 
     // ───────── Quitar publicación (NO borra nada) ─────────
-    async unpublish(companyId: string, productId: string, environment: ShopifyEnvironment) {
-        const link = await this.links.findOne({ where: { companyId, environment, productId } });
+    async unpublish(companyId: string, productId: string) {
+        const link = await this.links.findOne({ where: { companyId, productId } });
         if (!link) {
             throw new RpcException(new NotFoundException('Este producto no está publicado en Shopify'));
         }
@@ -963,16 +949,24 @@ export class ShopifyProductsService {
             return { productId, publishStatus: link.publishStatus };
         }
 
-        const data = await this.gql.request<any>(companyId, environment, PRODUCT_UPDATE, {
+        const data = await this.gql.request<any>(companyId, PRODUCT_UPDATE, {
             product: { id: link.shopifyProductId, status: 'DRAFT' },
         });
         this.throwUserErrors(data.productUpdate.userErrors);
 
-        const out = await this.gql.request<any>(companyId, environment, UNPUBLISH, {
-            id: link.shopifyProductId,
-            input: TEST_PUBLICATION_IDS.map((publicationId) => ({ publicationId })),
-        });
-        this.throwUserErrors(out.publishableUnpublish.userErrors);
+        // Se retira de los canales guardados y de los predeterminados
+        const meta = await this.meta.get(companyId);
+        const publicationIds = [...new Set<string>([
+            ...((link.lastPayload?.form?.publicationIds as string[]) ?? []),
+            ...findDefaultPublicationIds(meta.publications),
+        ])];
+        if (publicationIds.length) {
+            const out = await this.gql.request<any>(companyId, UNPUBLISH, {
+                id: link.shopifyProductId,
+                input: publicationIds.map((publicationId) => ({ publicationId })),
+            });
+            this.throwUserErrors(out.publishableUnpublish.userErrors);
+        }
 
         link.publishStatus = 'UNPUBLISHED';
         link.lastSyncedAt = new Date();
@@ -981,16 +975,18 @@ export class ShopifyProductsService {
     }
 
     // ───────── Sincronizar solo el stock (sin republicar) ─────────
-    async syncStock(companyId: string, productId: string, environment: ShopifyEnvironment) {
-        const link = await this.links.findOne({ where: { companyId, environment, productId } });
+    async syncStock(companyId: string, productId: string) {
+        const link = await this.links.findOne({ where: { companyId, productId } });
         if (!link || !link.inventoryItemId) {
             throw new RpcException(new NotFoundException('Este producto no está publicado en Shopify'));
         }
 
         const quantity = await this.stock.getAvailable(companyId, productId);
-        const locationId = TEST_LOCATION_ID;
+        // Se respeta la ubicación elegida al publicar
+        const locationId = link.locationId
+            || requireDefaultLocationId((await this.meta.get(companyId)).locations);
 
-        const r = await this.gql.request<any>(companyId, environment, SET_QTY, {
+        const r = await this.gql.request<any>(companyId, SET_QTY, {
             input: {
                 name: 'available',
                 reason: 'correction',
@@ -1011,12 +1007,11 @@ export class ShopifyProductsService {
     /** Pone en 0 el stock de la ubicación anterior. No interrumpe la publicación si falla. */
     private async zeroOldLocation(
         companyId: string,
-        env: ShopifyEnvironment,
         inventoryItemId: string,
         locationId: string,
     ) {
         try {
-            const r = await this.gql.request<any>(companyId, env, SET_QTY, {
+            const r = await this.gql.request<any>(companyId, SET_QTY, {
                 input: {
                     name: 'available',
                     reason: 'correction',
@@ -1031,10 +1026,10 @@ export class ShopifyProductsService {
     }
 
     /** Sube los buffers a Shopify (staged upload) y devuelve los `files` para productSet. */
-    private async uploadImages(companyId: string, env: ShopifyEnvironment, files: SerializedFile[]) {
+    private async uploadImages(companyId: string, files: SerializedFile[]) {
         if (!files.length) return [];
 
-        const data = await this.gql.request<any>(companyId, env, STAGED_UPLOADS, {
+        const data = await this.gql.request<any>(companyId, STAGED_UPLOADS, {
             input: files.map((f) => ({
                 resource: 'IMAGE',
                 filename: f.originalname,
@@ -1074,13 +1069,12 @@ export class ShopifyProductsService {
     /** Imagen destacada que hay HOY en Shopify (URL pública del CDN). Si falla, devuelve un mapa vacío. */
     private async shopifyThumbs(
         companyId: string,
-        env: ShopifyEnvironment,
         shopifyProductIds: string[],
     ): Promise<Map<string, string>> {
         const ids = [...new Set(shopifyProductIds.filter(Boolean))];
         if (!ids.length) return new Map();
         try {
-            const d = await this.gql.request<any>(companyId, env, THUMBS, { ids });
+            const d = await this.gql.request<any>(companyId, THUMBS, { ids });
             const out = new Map<string, string>();
             for (const n of d.nodes ?? []) {
                 const url = n?.featuredMedia?.preview?.image?.url;
@@ -1115,7 +1109,7 @@ export class ShopifyProductsService {
      * Con texto: cada palabra debe coincidir (AND) con sku, nombre, tipo, color,
      * calidad o modelos/marcas (OR), sin importar el orden.
      */
-    async search(companyId: string, environment: ShopifyEnvironment, q: SearchQuery = {}) {
+    async search(companyId: string, q: SearchQuery = {}) {
         const limit = Math.min(Math.max(Number(q.limit) || SEARCH_DEFAULT_LIMIT, 1), SEARCH_MAX_LIMIT);
         const tokens = (q.search ?? '')
             .trim()
@@ -1128,8 +1122,8 @@ export class ShopifyProductsService {
             .leftJoin(
                 ShopifyProductLink,
                 'l',
-                'l.productId = p.id AND l.companyId = p.companyId AND l.environment = :environment',
-                { environment },
+                'l.productId = p.id AND l.companyId = p.companyId',
+                {},
             )
             .where('p.companyId = :companyId', { companyId })
             .andWhere('p.status = true')

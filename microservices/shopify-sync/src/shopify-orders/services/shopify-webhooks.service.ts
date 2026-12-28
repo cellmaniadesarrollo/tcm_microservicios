@@ -5,7 +5,6 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Repository } from 'typeorm';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
 import { ShopifyCredentialsService } from '../../shopify-credentials/services/shopify-credentials.service';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { ShopifyWebhookEvent } from '../entities/shopify-webhook-event.entity';
 import { ShopifyOrdersService } from './shopify-orders.service';
 
@@ -59,9 +58,9 @@ export class ShopifyWebhooksService {
     ) { }
 
     // ───────── Registro (idempotente) ─────────
-    async register(companyId: string, env: ShopifyEnvironment) {
-        const url = await this.callbackUrl(companyId, env);
-        const existing = await this.currentSubs(companyId, env);
+    async register(companyId: string) {
+        const url = await this.callbackUrl(companyId);
+        const existing = await this.currentSubs(companyId);
 
         const results: { topic: string; action: 'CREATED' | 'UPDATED' | 'UNCHANGED'; }[] = [];
         for (const topic of TOPICS) {
@@ -69,11 +68,11 @@ export class ShopifyWebhooksService {
             if (sub?.callbackUrl === url) {
                 results.push({ topic, action: 'UNCHANGED' });
             } else if (sub) {
-                const r = await this.gql.request<any>(companyId, env, UPDATE_SUB, { id: sub.id, url });
+                const r = await this.gql.request<any>(companyId, UPDATE_SUB, { id: sub.id, url });
                 this.throwUserErrors(r.webhookSubscriptionUpdate.userErrors);
                 results.push({ topic, action: 'UPDATED' });
             } else {
-                const r = await this.gql.request<any>(companyId, env, CREATE_SUB, { topic, url });
+                const r = await this.gql.request<any>(companyId, CREATE_SUB, { topic, url });
                 this.throwUserErrors(r.webhookSubscriptionCreate.userErrors);
                 results.push({ topic, action: 'CREATED' });
             }
@@ -81,9 +80,9 @@ export class ShopifyWebhooksService {
         return { callbackUrl: url, results };
     }
 
-    async status(companyId: string, env: ShopifyEnvironment) {
-        const url = await this.callbackUrl(companyId, env);
-        const existing = await this.currentSubs(companyId, env);
+    async status(companyId: string) {
+        const url = await this.callbackUrl(companyId);
+        const existing = await this.currentSubs(companyId);
         const topics = TOPICS.map((topic) => {
             const sub = existing.get(topic);
             return { topic, registered: !!sub, callbackUrl: sub?.callbackUrl ?? null, upToDate: sub?.callbackUrl === url };
@@ -128,7 +127,7 @@ export class ShopifyWebhooksService {
         try {
             const ev = await this.events.save(
                 this.events.create({
-                    companyId: cred.companyId, environment: cred.environment,
+                    companyId: cred.companyId, 
                     eventId: d.eventId, topic: d.topic, payload,
                 }),
             );
@@ -138,7 +137,7 @@ export class ShopifyWebhooksService {
             if (e?.code !== '23505') throw e;
             // Duplicado: solo se reprocesa si el intento anterior falló
             const prev = await this.events.findOne({
-                where: { companyId: cred.companyId, environment: cred.environment, eventId: d.eventId },
+                where: { companyId: cred.companyId, eventId: d.eventId },
             });
             if (prev?.status === 'FAILED') void this.process(prev.id);
             return { ok: true, duplicate: true };
@@ -150,8 +149,8 @@ export class ShopifyWebhooksService {
         if (!ev) return;
         try {
             if (ev.topic.startsWith('orders/')) {
-                const cred = await this.creds.getDecrypted(ev.companyId, ev.environment);
-                await this.orders.upsertFromWebhook(ev.companyId, ev.environment, ev.payload, cred.manualGatewayNames);
+                const cred = await this.creds.getDecrypted(ev.companyId);
+                await this.orders.upsertFromWebhook(ev.companyId, ev.payload, cred.manualGatewayNames);
             }
             ev.status = 'PROCESSED';
             ev.error = null;
@@ -165,11 +164,11 @@ export class ShopifyWebhooksService {
     }
 
     // ───────── Privados ─────────
-    private async callbackUrl(companyId: string, env: ShopifyEnvironment) {
+    private async callbackUrl(companyId: string) {
         const base = process.env.PUBLIC_WEBHOOK_BASE_URL?.replace(/\/+$/, '');
         if (!base) throw new RpcException(new BadRequestException('Falta PUBLIC_WEBHOOK_BASE_URL en el servidor'));
         try {
-            const c = await this.creds.getDecrypted(companyId, env);
+            const c = await this.creds.getDecrypted(companyId);
             return `${base}/shopify/webhooks/incoming/${c.id}`;
         } catch (e) {
             if (e instanceof HttpException) throw new RpcException(e);
@@ -177,8 +176,8 @@ export class ShopifyWebhooksService {
         }
     }
 
-    private async currentSubs(companyId: string, env: ShopifyEnvironment) {
-        const d = await this.gql.request<any>(companyId, env, LIST_SUBS);
+    private async currentSubs(companyId: string) {
+        const d = await this.gql.request<any>(companyId, LIST_SUBS);
         const map = new Map<string, { id: string; callbackUrl: string | null }>();
         for (const n of d.webhookSubscriptions.nodes) {
             map.set(n.topic, { id: n.id, callbackUrl: n.endpoint?.callbackUrl ?? null });

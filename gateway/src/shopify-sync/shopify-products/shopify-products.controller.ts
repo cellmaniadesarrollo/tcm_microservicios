@@ -8,7 +8,6 @@ import { User } from '../../common/auth/decorators/user.decorator';
 import { parseAndProcessMultipart } from '../../common/helpers/multipart-request.helper';
 import { ShopifyProductsGatewayService } from './shopify-products.service';
 import { ListShopifyProductsQueryDto } from './dto/list-shopify-products-query.dto';
-import { ShopifyCredentialQueryDto } from '../dto/shopify-credential-query.dto';
 import { UpdateShopifyProductsStatusDto } from '../dto/update-shopify-products-status.dto';
 import { SearchShopifyProductsQueryDto } from '../dto/search-shopify-products-query.dto';
 import { plainToInstance } from 'class-transformer';
@@ -36,24 +35,15 @@ export class ShopifyProductsGatewayController {
     /** Consulta o sincroniza el estado de múltiples productos en Shopify. */
     @Post('status')
     @Groups('ECOMMERCE_MANAGER')
-    status(
-        @Body() dto: UpdateShopifyProductsStatusDto,
-        @User() user: any,
-    ) {
-        return this.service.status(dto.productIds, dto.environment, this.ctx(user));
+    status(@Body() dto: UpdateShopifyProductsStatusDto, @User() user: any) {
+        return this.service.status(dto.productIds, this.ctx(user));
     }
-
-
 
     /** Quita la publicación (el producto pasa a borrador en Shopify; no se elimina). */
     @Post(':productId/unpublish')
     @Groups('ECOMMERCE_MANAGER')
-    unpublish(
-        @Param('productId', ParseUUIDPipe) productId: string,
-        @Query() q: ShopifyCredentialQueryDto,
-        @User() user: any,
-    ) {
-        return this.service.unpublish(productId, q.environment, this.ctx(user));
+    unpublish(@Param('productId', ParseUUIDPipe) productId: string, @User() user: any) {
+        return this.service.unpublish(productId, this.ctx(user));
     }
 
     /** Buscador de productos candidatos a publicar (sin publicar o en borrador). */
@@ -66,12 +56,8 @@ export class ShopifyProductsGatewayController {
     /** Datos para llenar el formulario: valores prellenados, lo ya publicado y las opciones de los selects. */
     @Get(':productId/publish-form')
     @Groups('ECOMMERCE_MANAGER')
-    formData(
-        @Param('productId', ParseUUIDPipe) productId: string,
-        @Query() q: ShopifyCredentialQueryDto,
-        @User() user: any,
-    ) {
-        return this.service.formData(productId, q.environment, this.ctx(user));
+    formData(@Param('productId', ParseUUIDPipe) productId: string, @User() user: any) {
+        return this.service.formData(productId, this.ctx(user));
     }
 
     /** Publica o actualiza. Multipart: campo `payload` (JSON) + imágenes nuevas opcionales. */

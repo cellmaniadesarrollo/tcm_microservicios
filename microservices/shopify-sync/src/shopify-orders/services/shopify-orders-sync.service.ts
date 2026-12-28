@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
 import { ShopifyCredentialsService } from '../../shopify-credentials/services/shopify-credentials.service';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { ShopifySyncState } from '../entities/shopify-sync-state.entity';
 import { ShopifyOrdersService } from './shopify-orders.service';
 
@@ -118,37 +117,37 @@ export class ShopifyOrdersSyncService {
         const all = await this.creds.listAll();
         for (const c of all) {
             try {
-                await this.sync(c.companyId, c.environment);
+                await this.sync(c.companyId);
             } catch (e: any) {
-                this.logger.warn(`Sync ${c.companyId}/${c.environment} omitido: ${e?.message ?? e}`);
+                this.logger.warn(`Sync ${c.companyId} omitido: ${e?.message ?? e}`);
             }
         }
     }
 
     // ───────── Estado para mostrar "última sincronización" ─────────
-    async status(companyId: string, environment: ShopifyEnvironment) {
-        const s = await this.state.findOne({ where: { companyId, environment } });
+    async status(companyId: string) {
+        const s = await this.state.findOne({ where: { companyId } });
         return {
             lastRunAt: s?.lastRunAt ?? null,
             lastRunStatus: s?.lastRunStatus ?? null,
             lastError: s?.lastError ?? null,
             cursor: s?.ordersCursor ?? null,
             protectedFields: s?.protectedFields ?? null,
-            running: this.running.has(`${companyId}:${environment}`),
+            running: this.running.has(`${companyId}`),
         };
     }
 
     // ───────── Sincronización (manual y programada) ─────────
-    async sync(companyId: string, env: ShopifyEnvironment) {
-        const key = `${companyId}:${env}`;
+    async sync(companyId: string) {
+        const key = `${companyId}`;
         if (this.running.has(key)) return { alreadyRunning: true };
         this.running.add(key);
 
-        let st = await this.state.findOne({ where: { companyId, environment: env } });
-        st ??= this.state.create({ companyId, environment: env, ordersCursor: null });
+        let st = await this.state.findOne({ where: { companyId } });
+        st ??= this.state.create({ companyId, ordersCursor: null });
 
         try {
-            const cred = await this.creds.getDecrypted(companyId, env); // falla si está desactivada
+            const cred = await this.creds.getDecrypted(companyId); // falla si está desactivada
             const from = st.ordersCursor
                 ? new Date(st.ordersCursor.getTime() - OVERLAP_MS)
                 : new Date(Date.now() - FIRST_RUN_DAYS * 86_400_000);
@@ -161,14 +160,14 @@ export class ShopifyOrdersSyncService {
             let truncated = false;
 
             for (let page = 0; page < MAX_PAGES; page++) {
-                const res = await this.fetchPage(companyId, env, q, after);
+                const res = await this.fetchPage(companyId, q, after);
                 blocked = blocked || res.blocked;
 
                 for (const n of res.nodes) {
                     fetched++;
                     try {
                         const r: any = await this.orders.upsertFromWebhook(
-                            companyId, env, toWebhookShape(n), cred.manualGatewayNames,
+                            companyId, toWebhookShape(n), cred.manualGatewayNames,
                         );
                         r.skipped ? skipped++ : upserted++;
                     } catch (e: any) {
@@ -211,44 +210,44 @@ export class ShopifyOrdersSyncService {
     }
 
     /** Lee UNA orden de Shopify y la guarda. Lo usan confirmar pago y despacho. */
-    async refreshOne(companyId: string, env: ShopifyEnvironment, shopifyOrderId: string) {
-        const cred = await this.creds.getDecrypted(companyId, env);
-        const key = `${companyId}:${env}`;
+    async refreshOne(companyId: string, shopifyOrderId: string) {
+        const cred = await this.creds.getDecrypted(companyId);
+        const key = `${companyId}`;
         let blocked = (this.blockedUntil.get(key) ?? 0) > Date.now();
 
         let data: any;
         if (!blocked) {
             try {
-                data = await this.gql.request<any>(companyId, env, queryOne(true), { id: shopifyOrderId });
+                data = await this.gql.request<any>(companyId, queryOne(true), { id: shopifyOrderId });
             } catch (e: any) {
                 this.logger.warn(`Orden con datos del cliente rechazada, uso la básica: ${e?.message ?? e}`);
                 blocked = true;
                 this.blockedUntil.set(key, Date.now() + BLOCKED_RETRY_MS);
             }
         }
-        if (blocked) data = await this.gql.request<any>(companyId, env, queryOne(false), { id: shopifyOrderId });
+        if (blocked) data = await this.gql.request<any>(companyId, queryOne(false), { id: shopifyOrderId });
 
         if (!data?.order) throw new Error('La orden ya no existe en Shopify');
-        return this.orders.upsertFromWebhook(companyId, env, toWebhookShape(data.order), cred.manualGatewayNames);
+        return this.orders.upsertFromWebhook(companyId, toWebhookShape(data.order), cred.manualGatewayNames);
     }
 
     // ───────── Privados ─────────
-    private async fetchPage(companyId: string, env: ShopifyEnvironment, q: string, after: string | null) {
-        const key = `${companyId}:${env}`;
+    private async fetchPage(companyId: string, q: string, after: string | null) {
+        const key = `${companyId}`;
         const vars = { first: PAGE_SIZE, after, q };
         let blocked = (this.blockedUntil.get(key) ?? 0) > Date.now();
 
         let data: any;
         if (!blocked) {
             try {
-                data = await this.gql.request<any>(companyId, env, query(true), vars);
+                data = await this.gql.request<any>(companyId, query(true), vars);
             } catch (e: any) {
                 this.logger.warn(`Consulta con datos del cliente rechazada, uso la básica: ${e?.message ?? e}`);
                 blocked = true;
                 this.blockedUntil.set(key, Date.now() + BLOCKED_RETRY_MS);
             }
         }
-        if (blocked) data = await this.gql.request<any>(companyId, env, query(false), vars);
+        if (blocked) data = await this.gql.request<any>(companyId, query(false), vars);
 
         const conn = data.orders;
         return {
@@ -259,7 +258,7 @@ export class ShopifyOrdersSyncService {
         };
     }
 
-    clearCustomerBlock(companyId: string, env: ShopifyEnvironment) {
-        this.blockedUntil.delete(`${companyId}:${env}`);
+    clearCustomerBlock(companyId: string) {
+        this.blockedUntil.delete(`${companyId}`);
     }
 }

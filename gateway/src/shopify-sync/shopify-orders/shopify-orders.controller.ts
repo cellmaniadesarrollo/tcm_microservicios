@@ -4,7 +4,6 @@ import { Groups } from '../../common/auth/decorators/groups.decorator';
 import { User } from '../../common/auth/decorators/user.decorator';
 import { ListShopifyOrdersQueryDto } from './dto/list-shopify-orders-query.dto';
 import { ShopifyOrdersGatewayService } from './shopify-orders.service';
-import { ShopifyCredentialQueryDto } from '../dto/shopify-credential-query.dto';
 import { FulfillShopifyOrderDto } from './dto/fulfill-shopify-order.dto';
 
 @Controller('shopify/orders')
@@ -18,37 +17,38 @@ export class ShopifyOrdersGatewayController {
     list(@Query() q: ListShopifyOrdersQueryDto, @User() user: any) {
         return this.service.list(q, { companyId: user.companyId });
     }
+
     @Post('sync')
     @Groups('ECOMMERCE_MANAGER')
-    sync(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.sync(q.environment, { companyId: user.companyId });
+    sync(@User() user: any) {
+        return this.service.sync({ companyId: user.companyId });
     }
 
     @Get('sync-status')
     @Groups('ECOMMERCE_MANAGER')
-    syncStatus(@Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.syncStatus(q.environment, { companyId: user.companyId });
+    syncStatus(@User() user: any) {
+        return this.service.syncStatus({ companyId: user.companyId });
     }
+
     @Get(':id')
     @Groups('ECOMMERCE_MANAGER')
-    detail(@Param('id', ParseUUIDPipe) id: string, @Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.detail(id, q.environment, this.ctx(user));
+    detail(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+        return this.service.detail(id, this.ctx(user));
     }
 
     @Post(':id/confirm-payment')
     @Groups('ECOMMERCE_MANAGER')
-    confirmPayment(@Param('id', ParseUUIDPipe) id: string, @Query() q: ShopifyCredentialQueryDto, @User() user: any) {
-        return this.service.confirmPayment(id, q.environment, this.ctx(user));
+    confirmPayment(@Param('id', ParseUUIDPipe) id: string, @User() user: any) {
+        return this.service.confirmPayment(id, this.ctx(user));
     }
 
     @Post(':id/fulfill')
     @Groups('ECOMMERCE_MANAGER')
     fulfill(
         @Param('id', ParseUUIDPipe) id: string,
-        @Query() q: ShopifyCredentialQueryDto,
         @Body() dto: FulfillShopifyOrderDto,
         @User() user: any,
     ) {
-        return this.service.fulfill(id, q.environment, dto, this.ctx(user));
+        return this.service.fulfill(id, dto, this.ctx(user));
     }
 }

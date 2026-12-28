@@ -1,7 +1,6 @@
 import {
     IsArray,
     IsBoolean,
-    IsIn,
     IsOptional,
     IsString,
     Matches,
@@ -9,9 +8,6 @@ import {
 } from 'class-validator';
 
 export class UpsertShopifyCredentialGatewayDto {
-    @IsIn(['development', 'production'])
-    environment!: 'development' | 'production';
-
     @Matches(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/, {
         message: 'shopDomain debe ser tipo mi-tienda.myshopify.com',
     })
