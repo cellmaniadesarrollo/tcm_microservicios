@@ -1,6 +1,6 @@
 import { Controller, Logger } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
-import { CreateOrderInput, OrderLineInput, PaymentInput, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
+import { CreateOrderInput, OrderLineInput, PaymentInput, ProofFile, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
 
 @Controller()
 export class SalesOrdersController {
@@ -24,9 +24,9 @@ export class SalesOrdersController {
     }
 
     @MessagePattern({ cmd: 'sales_order.add_payment' })
-    async addPayment(@Payload() d: { id: string; dto: PaymentInput; user: UserCtx }) {
+    async addPayment(@Payload() d: { id: string; dto: PaymentInput; file?: ProofFile; user: UserCtx }) {
         try {
-            return await this.service.addPayment(d.id, d.dto, d.user);
+            return await this.service.addPayment(d.id, d.dto, d.user, d.file);
         } catch (e: any) {
             this.logger.error(`Abono del pedido ${d.id}: ${e?.message}`, e?.stack);
             throw e;
@@ -39,8 +39,8 @@ export class SalesOrdersController {
     }
 
     @MessagePattern({ cmd: 'sales_order.link_product' })
-    linkProduct(@Payload() d: { id: string; lineId: string; productId: string; user: UserCtx }) {
-        return this.service.linkProduct(d.id, d.lineId, d.productId, d.user);
+    linkProduct(@Payload() d: { id: string; lineId: string; productId: string; productSku?: string; productName?: string; user: UserCtx }) {
+        return this.service.linkProduct(d.id, d.lineId, d.productId, d.user, d.productSku, d.productName);
     }
 
     @MessagePattern({ cmd: 'sales_order.cancel' })

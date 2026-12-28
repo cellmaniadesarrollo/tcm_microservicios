@@ -41,4 +41,6 @@ export class VoidOrderPaymentDto {
 
 export class LinkOrderProductDto {
     @IsUUID() productId!: string;
+    @IsOptional() @IsString() @MaxLength(80) productSku?: string;
+    @IsOptional() @IsString() @MaxLength(300) productName?: string;
 }

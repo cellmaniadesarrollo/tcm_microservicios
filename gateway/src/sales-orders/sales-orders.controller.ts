@@ -6,6 +6,11 @@ import {
     AddOrderPaymentDto, CreateSalesOrderDto, LinkOrderProductDto, OrderLineDto, VoidOrderPaymentDto,
 } from './dto/sales-order-gateway.dto';
 import { SalesOrdersService } from './sales-orders.service';
+import { Req } from '@nestjs/common';
+import { FastifyRequest } from 'fastify';
+import { parseMultipartRequest } from '../common/helpers/multipart-request.helper';
+import { parseJsonField } from '../common/helpers/parse-json-field.helper';
+import { preparePaymentProof } from '../inventory-core/receipts/helpers/receipt-payment-proof.helper';
 
 @Controller('sales-orders')
 @Auth()
@@ -32,8 +37,11 @@ export class SalesOrdersController {
     }
 
     @Post(':id/payments')
-    addPayment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AddOrderPaymentDto, @User() user: any) {
-        return this.service.addPayment(id, dto, this.ctx(user));
+    async addPayment(@Param('id', ParseUUIDPipe) id: string, @Req() request: FastifyRequest, @User() user: any) {
+        const { files, formData } = await parseMultipartRequest(request);
+        const dto = await parseJsonField(AddOrderPaymentDto, formData.data);
+        const proof = await preparePaymentProof(files);
+        return this.service.addPayment(id, dto, proof, this.ctx(user));
     }
 
     @Post(':id/payments/:paymentId/void')
@@ -54,7 +62,7 @@ export class SalesOrdersController {
         @Body() dto: LinkOrderProductDto,
         @User() user: any,
     ) {
-        return this.service.linkProduct(id, lineId, dto.productId, this.ctx(user));
+            return this.service.linkProduct(id, lineId, dto, this.ctx(user));
     }
 
     @Post(':id/lines/:lineId/change-product')

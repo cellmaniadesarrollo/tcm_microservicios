@@ -39,6 +39,8 @@ export class SalesOrderLine {
     @Column({ name: 'final_total', type: 'numeric', precision: 12, scale: 2, nullable: true }) finalTotal!: string | null;
     @Column({ name: 'replaced_at', type: 'timestamptz', nullable: true }) replacedAt!: Date | null;
     @Column({ name: 'replaced_by_name', type: 'varchar', length: 150, nullable: true }) replacedByName!: string | null;
+    @Column({ name: 'product_sku', type: 'varchar', length: 80, nullable: true }) productSku!: string | null;
+    @Column({ name: 'product_name', type: 'varchar', length: 300, nullable: true }) productName!: string | null;
 }
 
 /** Los pagos nunca se borran ni se editan: solo se anulan. */
@@ -60,4 +62,5 @@ export class SalesOrderPayment {
     @Column({ name: 'voided_at', type: 'timestamptz', nullable: true }) voidedAt!: Date | null;
     @Column({ name: 'voided_by_id', type: 'uuid', nullable: true }) voidedById!: string | null;
     @Column({ name: 'void_reason', type: 'varchar', length: 500, nullable: true }) voidReason!: string | null;
+        @Column({ name: 'proof_key', type: 'varchar', length: 500, nullable: true }) proofKey!: string | null;
 }

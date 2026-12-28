@@ -6,6 +6,8 @@ import { creatorFields } from '../../users-employees-events/helpers/creator.help
 import {
     SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus,
 } from '../entities/sales-order.entity';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
 export interface UserCtx { userId: string; companyId: string }
 export interface OrderLineInput {
@@ -19,6 +21,7 @@ export interface CreateOrderInput {
 export interface PaymentInput {
     clientRequestId: string; amount: number; method: string; reference?: string;
 }
+export interface ProofFile { buffer: string; originalname: string; mimetype: string }
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const cents = (v: number | string) => Math.round(Number(v) * 100);
@@ -30,7 +33,11 @@ const SRI_PAYMENT_CODES = ['01', '15', '16', '17', '18', '19', '20', '21'];
 export class SalesOrdersService {
     private readonly logger = new Logger(SalesOrdersService.name);
 
-    constructor(private readonly ds: DataSource, private readonly stock: StockClientService) { }
+    constructor(
+        private readonly ds: DataSource,
+        private readonly stock: StockClientService,
+        private readonly s3: AwsS3Service,
+    ) { }
 
     async create(dto: CreateOrderInput, user: UserCtx) {
         const { companyId, userId } = user;
@@ -67,16 +74,25 @@ export class SalesOrdersService {
         const orderId = In(orders.map((o) => o.id));
         const lines = await this.ds.manager.find(SalesOrderLine, { where: { orderId, replacedAt: IsNull() } });
         const payments = await this.ds.manager.find(SalesOrderPayment, { where: { orderId } });
+        const info = await this.productInfo(lines, user.companyId);
 
         return {
             items: orders.map((o) => {
+                const own = lines.filter((l) => l.orderId === o.id);
                 const paidC = this.sumPaid(payments.filter((p) => p.orderId === o.id));
                 return {
                     ...o,
-                    description: lines.filter((l) => l.orderId === o.id)
-                        .map((l) => `${l.quantity} x ${l.description}`).join(', '),
+                    description: own.map((l) => `${l.quantity} x ${l.description}`).join(', '),
+                    products: own.filter((l) => l.productId).map((l) => ({
+                        sku: info.get(l.productId!)?.sku ?? l.productSku,
+                        name: info.get(l.productId!)?.name ?? l.productName,
+                    })),
                     paidTotal: money(paidC),
                     balance: money(cents(o.total) - paidC),
+                    pendingLines: o.status === SalesOrderStatus.OPEN
+                        ? own.filter((l) => !l.productId)
+                            .map((l) => ({ lineId: l.id, description: l.description, quantity: l.quantity }))
+                        : [],
                 };
             }),
         };
@@ -115,6 +131,7 @@ export class SalesOrdersService {
         const paidC = this.sumPaid(payments);
         const balanceC = cents(order.total) - paidC;
         const priceConfirmed = lines.every((l) => l.finalTotal !== null);
+        const info = await this.productInfo(lines, user.companyId);
 
         let stage: string = order.status;
         if (order.status === SalesOrderStatus.OPEN) {
@@ -133,42 +150,66 @@ export class SalesOrdersService {
             estimatedTotal: money(lines.reduce((s, l) => s + cents(l.unitPrice) * l.quantity, 0)),
             paidTotal: money(paidC),
             balance: money(balanceC),
-            lines: lines.map((l) => ({ ...l, reservedQuantity: reserved.get(l.id) ?? 0 })),
+            lines: lines.map((l) => ({
+                ...l,
+                productSku: info.get(l.productId ?? '')?.sku ?? l.productSku,
+                productName: info.get(l.productId ?? '')?.name ?? l.productName,
+                reservedQuantity: reserved.get(l.id) ?? 0,
+            })),
             replacedLines: all.filter((l) => l.replacedAt),
-            payments,
+            payments: await Promise.all(payments.map(async ({ proofKey, ...p }) => ({
+                ...p,
+                proofUrl: proofKey ? await this.s3.getPresignedUrl(proofKey) : null,
+            }))),
         };
     }
 
-    async addPayment(orderId: string, dto: PaymentInput, user: UserCtx) {
+    async addPayment(orderId: string, dto: PaymentInput, user: UserCtx, file?: ProofFile) {
         const amountC = cents(dto.amount);
         if (!(amountC > 0)) throw bad('El monto debe ser mayor a 0');
         if (!dto.clientRequestId) throw bad('Falta el identificador de la solicitud');
         if (!SRI_PAYMENT_CODES.includes(dto.method)) throw bad('Forma de pago no válida');
+        if (dto.method === '20' && !dto.reference?.trim()) throw bad('Ingresa el número de transferencia o referencia');
 
-        await this.findOne(orderId, user); // cobra contra el precio actualizado
+        await this.findOne(orderId, user);
 
-        await this.ds.transaction(async (em) => {
-            const order = await this.mustFind(em, orderId, user.companyId, true);
-            const repeated = await em.findOne(SalesOrderPayment, {
-                where: { companyId: user.companyId, clientRequestId: dto.clientRequestId },
+        let proofKey: string | null = null;
+        try {
+            await this.ds.transaction(async (em) => {
+                const order = await this.mustFind(em, orderId, user.companyId, true);
+                const repeated = await em.findOne(SalesOrderPayment, {
+                    where: { companyId: user.companyId, clientRequestId: dto.clientRequestId },
+                });
+                if (repeated) {
+                    if (repeated.orderId !== orderId || cents(repeated.amount) !== amountC) throw bad('Solicitud repetida con otros datos');
+                    return;
+                }
+                if (order.status !== SalesOrderStatus.OPEN) throw bad('El pedido ya no admite pagos');
+
+                const balanceC = cents(order.total) - this.sumPaid(await em.find(SalesOrderPayment, { where: { orderId } }));
+                if (amountC > balanceC) throw bad(`El pago supera el saldo pendiente (${money(balanceC)})`);
+
+                if (file && dto.method === '20') {
+                    proofKey = await this.s3.uploadBuffer(
+                        Buffer.from(file.buffer, 'base64'),
+                        file.originalname.replace(/[^\w.-]/g, '_'),
+                        file.mimetype,
+                        `sales-orders/${user.companyId}/${orderId}/`,
+                    );
+                }
+
+                const { createdByName } = await creatorFields(em, user.userId);
+                await em.insert(SalesOrderPayment, {
+                    companyId: user.companyId, orderId, clientRequestId: dto.clientRequestId,
+                    amount: money(amountC), method: dto.method,
+                    reference: dto.reference?.trim() || null, proofKey,
+                    collectedById: user.userId, collectedByName: createdByName,
+                });
             });
-            if (repeated) {
-                if (repeated.orderId !== orderId || cents(repeated.amount) !== amountC) throw bad('Solicitud repetida con otros datos');
-                return;
-            }
-            if (order.status !== SalesOrderStatus.OPEN) throw bad('El pedido ya no admite pagos');
-
-            const balanceC = cents(order.total) - this.sumPaid(await em.find(SalesOrderPayment, { where: { orderId } }));
-            if (amountC > balanceC) throw bad(`El pago supera el saldo pendiente (${money(balanceC)})`);
-
-            const { createdByName } = await creatorFields(em, user.userId);
-            await em.insert(SalesOrderPayment, {
-                companyId: user.companyId, orderId, clientRequestId: dto.clientRequestId,
-                amount: money(amountC), method: dto.method,
-                reference: dto.reference?.trim() || null,
-                collectedById: user.userId, collectedByName: createdByName,
-            });
-        });
+        } catch (e) {
+            if (proofKey) await this.s3.deleteObject(proofKey);
+            throw e;
+        }
         return this.findOne(orderId, user);
     }
 
@@ -188,7 +229,7 @@ export class SalesOrdersService {
     }
 
     /** Enlaza una línea POR IDENTIFICAR con un producto real; luego se reserva. */
-    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx) {
+        async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx, productSku?: string, productName?: string) {
         if (!productId) throw bad('Elige el producto');
         await this.ds.transaction(async (em) => {
             const order = await this.mustFind(em, orderId, user.companyId, true);
@@ -287,6 +328,13 @@ export class SalesOrdersService {
 
     private sumPaid(payments: SalesOrderPayment[]) {
         return payments.filter((p) => !p.voidedAt).reduce((s, p) => s + cents(p.amount), 0);
+    }
+
+    private async productInfo(lines: SalesOrderLine[], companyId: string) {
+        const ids = lines.map((l) => l.productId).filter((id): id is string => !!id);
+        if (!ids.length) return new Map<string, ProductReplica>();
+        const products = await this.ds.manager.find(ProductReplica, { where: { id: In(ids), companyId } });
+        return new Map(products.map((p) => [p.id, p]));
     }
 
     private async mustFind(em: EntityManager, id: string, companyId: string, lock = false) {
