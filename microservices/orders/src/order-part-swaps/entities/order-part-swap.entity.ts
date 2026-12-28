@@ -39,6 +39,8 @@ export class OrderPartSwap {
   @Column({ type: 'uuid', nullable: true }) reverted_by_id?: string;
   @Column({ type: 'timestamp', nullable: true }) reverted_at?: Date;
   @Column({ type: 'text', nullable: true }) revert_reason?: string;
+  @Column({ type: 'jsonb', nullable: true }) a_photo_keys?: string[] | null;
+  @Column({ type: 'jsonb', nullable: true }) b_photo_keys?: string[] | null;
   @CreateDateColumn() createdAt!: Date;
 
   @OneToMany(() => OrderPartSwapItem, (i) => i.swap, { cascade: true })
@@ -69,4 +71,7 @@ export class OrderPartSwapItem {
 
   @Column({ type: 'text', nullable: true }) a_note?: string | null;
   @Column({ type: 'text', nullable: true }) b_note?: string | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true }) a_photo_key?: string | null;
+  @Column({ type: 'varchar', length: 300, nullable: true }) b_photo_key?: string | null;
 }
