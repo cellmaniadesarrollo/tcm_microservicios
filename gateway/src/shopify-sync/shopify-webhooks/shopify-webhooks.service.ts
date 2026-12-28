@@ -3,18 +3,17 @@ import { Injectable } from '@nestjs/common';
 import { ShopifySyncServiceClient } from '../../common/microservices/shopify-sync-service-client';
 
 type UserCtx = { userId: string; companyId: string; branchId?: string };
-type Env = 'development' | 'production';
 
 @Injectable()
 export class ShopifyWebhooksGatewayService {
     constructor(private readonly shopify: ShopifySyncServiceClient) { }
 
-    register(environment: Env, user: UserCtx) {
-        return this.shopify.send('shopifyWebhooks.register', { companyId: user.companyId, environment }, 30000);
+    register(user: UserCtx) {
+        return this.shopify.send('shopifyWebhooks.register', { companyId: user.companyId }, 30000);
     }
 
-    status(environment: Env, user: UserCtx) {
-        return this.shopify.send('shopifyWebhooks.status', { companyId: user.companyId, environment }, 20000);
+    status(user: UserCtx) {
+        return this.shopify.send('shopifyWebhooks.status', { companyId: user.companyId }, 20000);
     }
 
     /** Sin usuario: lo llama Shopify. Timeout corto, Shopify espera respuesta en pocos segundos. */

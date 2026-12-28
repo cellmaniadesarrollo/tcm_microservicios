@@ -1,5 +1,4 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 export type PublishRequestStatus = 'PENDING' | 'DONE' | 'FAILED';
 
@@ -16,8 +15,6 @@ export class PublishRequest {
     @Column('uuid')
     companyId!: string;
 
-    @Column({ type: 'varchar', length: 20 })
-    environment!: ShopifyEnvironment;
 
     @Column('uuid')
     productId!: string;

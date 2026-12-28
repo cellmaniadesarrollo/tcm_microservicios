@@ -1,9 +1,4 @@
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsEnum, IsUUID } from 'class-validator';
-
-export enum ShopifyEnvironment {
-    DEVELOPMENT = 'development',
-    PRODUCTION = 'production',
-}
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsUUID } from 'class-validator';
 
 export class UpdateShopifyProductsStatusDto {
     @IsArray()
@@ -11,9 +6,4 @@ export class UpdateShopifyProductsStatusDto {
     @ArrayMaxSize(200)
     @IsUUID('all', { each: true })
     productIds!: string[];
-
-    @IsEnum(ShopifyEnvironment, {
-        message: 'environment debe ser development o production',
-    })
-    environment!: 'development' | 'production';
 }

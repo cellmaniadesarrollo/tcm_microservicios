@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 export interface ShopifyMeta {
     locations: { id: string; name: string; fulfillsOnlineOrders: boolean }[];
@@ -25,12 +24,12 @@ export class ShopifyMetaService {
 
     constructor(private readonly gql: ShopifyGraphqlService) { }
 
-    async get(companyId: string, env: ShopifyEnvironment, force = false): Promise<ShopifyMeta> {
-        const key = `${companyId}:${env}`;
+    async get(companyId: string, force = false): Promise<ShopifyMeta> {
+        const key = `${companyId}`;
         const hit = this.cache.get(key);
         if (!force && hit && Date.now() - hit.at < TTL_MS) return hit.data;
 
-        const d = await this.gql.request<any>(companyId, env, META_QUERY);
+        const d = await this.gql.request<any>(companyId, META_QUERY);
         const data: ShopifyMeta = {
             locations: d.locations.nodes
                 .filter((l: any) => l.isActive)

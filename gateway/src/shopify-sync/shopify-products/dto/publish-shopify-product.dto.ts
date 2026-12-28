@@ -43,7 +43,7 @@ class WeightDto {
 }
 
 export class PublishShopifyProductDto {
-    @IsIn(['development', 'production']) environment!: 'development' | 'production';
+
 
     @IsString() @MinLength(1) @MaxLength(255) title!: string;
     @IsOptional() @IsString() @MaxLength(50000) descriptionHtml?: string;
