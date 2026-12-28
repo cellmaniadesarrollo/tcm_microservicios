@@ -19,6 +19,9 @@ export class ListReceiptsQueryDto {
     @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: DATE_MSG })
     dateTo?: string;
 
+    @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+    lotCode?: number;
+
     @IsOptional() @IsIn(['REGISTERED', 'VERIFIED', 'VOIDED'], { message: 'El estado no es válido' })
     status?: 'REGISTERED' | 'VERIFIED' | 'VOIDED';
 
