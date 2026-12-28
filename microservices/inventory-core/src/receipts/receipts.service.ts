@@ -2110,30 +2110,29 @@ export class ReceiptsService {
         em: EntityManager, companyId: string, supplierId: string, userId: string,
         prepared: Array<{ line: CreateReceiptInput['lines'][number] }>,
     ): Promise<Map<string, string>> {
-        type Target = { productId?: string; nonInv: boolean; description?: string; factor?: number };
+        type Target = { productId?: string; nonInv: boolean; description?: string; qty: number; supplierQty: number };
         const byCode = new Map<string, Target>();
-
         prepared.forEach(({ line }, i) => {
             const code = line.supplierCode;
             if (!code) return;
             const nonInv = line.affectsInventory === false;
             const prev = byCode.get(code);
             if (prev && (prev.nonInv !== nonInv || prev.productId !== line.productId)) {
-                throw bad(`Línea ${i + 1}: el código ${code} del proveedor ya se usó con otro destino en este ingreso`);
-            }
-            let factor: number | undefined;
-            if (!nonInv && line.supplierQuantity) {
-                const f = Math.round((line.quantity / line.supplierQuantity) * 10_000) / 10_000;
-                if (f > 0 && f <= 99_999_999) factor = f;
+                throw new RpcException(
+                    new BadRequestException(
+                        `Línea ${i + 1}: el código ${code} del proveedor ya se usó con otro destino en este ingreso`,
+                    ),
+                );
             }
             byCode.set(code, {
-                productId: nonInv ? undefined : line.productId, nonInv,
+                productId: nonInv ? undefined : line.productId,
+                nonInv,
                 description: line.supplierDescription ?? line.description ?? prev?.description,
-                factor: prev?.factor ?? factor,
+                qty: (prev?.qty ?? 0) + line.quantity,
+                supplierQty: (prev?.supplierQty ?? 0) + (line.supplierQuantity ?? 0),
             });
         });
         if (!byCode.size) return new Map();
-
         // Auditoría: qué códigos ya existían y cambian de destino
         const existing = await em.find(SupplierProductCode, {
             where: { companyId, supplierId, code: In([...byCode.keys()]) },
@@ -2148,16 +2147,20 @@ export class ReceiptsService {
                 });
             }
         }
-
         const now = new Date();
-        const rows = [...byCode].map(([code, v]) => ({
-            id: randomUUID(), companyId, supplierId, code, description: v.description,
-            productId: v.productId, isNonInventory: v.nonInv,
-            unitFactor: v.factor?.toFixed(4), lastUsedAt: now, updatedAt: now, createdById: userId,
-        }));
+        const rows = [...byCode].map(([code, v]) => {
+            const f = !v.nonInv && v.supplierQty > 0
+                ? Math.round((v.qty / v.supplierQty) * 10_000) / 10_000
+                : 0;
+            return {
+                id: randomUUID(), companyId, supplierId, code, description: v.description,
+                productId: v.productId, isNonInventory: v.nonInv,
+                unitFactor: f > 0 && f <= 99_999_999 ? f.toFixed(4) : undefined,
+                lastUsedAt: now, updatedAt: now, createdById: userId,
+            };
+        });
         const withFactor = rows.filter((r) => r.unitFactor);
         const withoutFactor = rows.filter((r) => !r.unitFactor).map(({ unitFactor, ...r }) => r);
-
         const ids = new Map<string, string>();
         const upsert = async (values: any[], cols: string[]) => {
             if (!values.length) return;
