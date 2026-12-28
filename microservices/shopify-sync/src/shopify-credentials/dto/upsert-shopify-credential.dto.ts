@@ -1,17 +1,12 @@
 import {
     IsArray,
     IsBoolean,
-    IsIn,
     IsOptional,
     IsString,
     Matches,
 } from 'class-validator';
-import type { ShopifyEnvironment } from '../entities/shopify-credential.entity';
 
 export class UpsertShopifyCredentialDto {
-    @IsIn(['development', 'production'])
-    environment!: ShopifyEnvironment;
-
     @Matches(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/, {
         message: 'shopDomain debe ser tipo mi-tienda.myshopify.com',
     })

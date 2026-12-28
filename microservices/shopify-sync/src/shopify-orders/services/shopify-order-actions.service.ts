@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 import { ShopifyGraphqlService } from '../../shopify-client/services/shopify-graphql.service';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 import { ShopifyOrder } from '../entities/shopify-order.entity';
 import { ShopifyOrderLine } from '../entities/shopify-order-line.entity';
 import { ShopifyOrdersSyncService } from './shopify-orders-sync.service';
@@ -52,8 +51,8 @@ export class ShopifyOrderActionsService {
     ) { }
 
     // ───────── Detalle ─────────
-    async detail(companyId: string, env: ShopifyEnvironment, id: string) {
-        const o = await this.find(companyId, env, id);
+    async detail(companyId: string, id: string) {
+        const o = await this.find(companyId, id);
         const ls = await this.lines.find({ where: { orderId: o.id } });
 
         const ids = [...new Set(ls.map((l) => l.productId).filter((x): x is string => !!x))];
@@ -106,16 +105,16 @@ export class ShopifyOrderActionsService {
     }
 
     // ───────── Confirmar pago manual ─────────
-    async confirmPayment(companyId: string, env: ShopifyEnvironment, id: string, userId: string) {
+    async confirmPayment(companyId: string, id: string, userId: string) {
         return this.exclusive(id, async () => {
-            const o = await this.find(companyId, env, id);
+            const o = await this.find(companyId, id);
             if (!this.canConfirm(o)) {
                 throw new RpcException(
                     new ConflictException('Solo se puede confirmar el pago de una orden pendiente y no cancelada'),
                 );
             }
 
-            const r = await this.gql.request<any>(companyId, env, MARK_PAID, { input: { id: o.shopifyOrderId } });
+            const r = await this.gql.request<any>(companyId, MARK_PAID, { input: { id: o.shopifyOrderId } });
             this.throwUserErrors(r.orderMarkAsPaid.userErrors);
 
             // Se guarda quién y cuándo antes de releer: si la relectura falla, el registro no se pierde
@@ -123,22 +122,22 @@ export class ShopifyOrderActionsService {
             o.paymentConfirmedBy = userId;
             await this.orders.save(o);
 
-            await this.refresh(companyId, env, o.shopifyOrderId);
-            return this.detail(companyId, env, id);
+            await this.refresh(companyId, o.shopifyOrderId);
+            return this.detail(companyId, id);
         });
     }
 
     // ───────── Despacho ─────────
-    async fulfill(companyId: string, env: ShopifyEnvironment, id: string, userId: string, input: FulfillInput) {
+    async fulfill(companyId: string, id: string, userId: string, input: FulfillInput) {
         return this.exclusive(id, async () => {
-            const o = await this.find(companyId, env, id);
+            const o = await this.find(companyId, id);
             if (!this.canFulfill(o)) {
                 throw new RpcException(
                     new ConflictException('Solo se puede despachar una orden pagada, no cancelada y sin despachar'),
                 );
             }
 
-            const fo = await this.gql.request<any>(companyId, env, FULFILLMENT_ORDERS, { id: o.shopifyOrderId });
+            const fo = await this.gql.request<any>(companyId, FULFILLMENT_ORDERS, { id: o.shopifyOrderId });
             const open: string[] = (fo.order?.fulfillmentOrders?.nodes ?? [])
                 .filter((n: any) => n.status === 'OPEN' || n.status === 'IN_PROGRESS')
                 .map((n: any) => n.id);
@@ -150,7 +149,7 @@ export class ShopifyOrderActionsService {
             const company = input.trackingCompany?.trim();
             const url = input.trackingUrl?.trim();
 
-            const r = await this.gql.request<any>(companyId, env, FULFILL, {
+            const r = await this.gql.request<any>(companyId, FULFILL, {
                 fulfillment: {
                     notifyCustomer: input.notifyCustomer ?? true,
                     lineItemsByFulfillmentOrder: open.map((fulfillmentOrderId) => ({ fulfillmentOrderId })),
@@ -174,8 +173,8 @@ export class ShopifyOrderActionsService {
             o.trackingUrl = url ?? null;
             await this.orders.save(o);
 
-            await this.refresh(companyId, env, o.shopifyOrderId);
-            return this.detail(companyId, env, id);
+            await this.refresh(companyId, o.shopifyOrderId);
+            return this.detail(companyId, id);
         });
     }
 
@@ -200,16 +199,16 @@ export class ShopifyOrderActionsService {
         return 'OTHER';
     }
 
-    private async find(companyId: string, environment: ShopifyEnvironment, id: string) {
-        const o = await this.orders.findOne({ where: { id, companyId, environment } });
+    private async find(companyId: string, id: string) {
+        const o = await this.orders.findOne({ where: { id, companyId } });
         if (!o) throw new RpcException(new NotFoundException('Orden no encontrada'));
         return o;
     }
 
     /** La acción en Shopify ya se hizo; si solo falla la relectura, no se reporta como fallo de la acción. */
-    private async refresh(companyId: string, env: ShopifyEnvironment, gid: string) {
+    private async refresh(companyId: string, gid: string) {
         try {
-            await this.sync.refreshOne(companyId, env, gid);
+            await this.sync.refreshOne(companyId, gid);
         } catch {
             // el próximo polling lo corrige
         }

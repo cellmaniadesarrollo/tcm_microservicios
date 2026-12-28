@@ -84,12 +84,12 @@ export class PublishRequestsWorker {
     }
 
     private async execute(req: PublishRequest): Promise<string> {
-        const { companyId, environment, productId } = req;
+        const { companyId, productId } = req;
 
-        const link = await this.links.findOne({ where: { companyId, environment, productId } });
+        const link = await this.links.findOne({ where: { companyId, productId } });
         if (link && link.publishStatus !== 'INCOMPLETE') {
             // Ya está en Shopify: solo stock, no se pisa lo editado allá
-            await this.shopify.syncStock(companyId, productId, environment);
+            await this.shopify.syncStock(companyId, productId);
             return 'STOCK_ONLY';
         }
 
@@ -114,7 +114,7 @@ export class PublishRequestsWorker {
         const description = req.description || product.description?.trim() || '';
         const status = files.length && description ? 'ACTIVE' : 'DRAFT';
 
-        await this.shopify.publish(companyId, productId, environment, files, { status, description });
+        await this.shopify.publish(companyId, productId, files, { status, description });
         return status;
     }
 }

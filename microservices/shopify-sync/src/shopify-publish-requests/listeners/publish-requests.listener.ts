@@ -11,7 +11,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Contrato de `data`:
  * {
  *   companyId: uuid,
- *   environment: 'development',
  *   products: [{ productId: uuid, description?: string }]
  * }
  * Solo guarda la solicitud; publicar lo hace PublishRequestsWorker.
@@ -37,8 +36,8 @@ export class PublishRequestsListener {
             return;
         }
         // La ubicación y el stock todavía son de prueba
-        if (data.environment !== 'development') {
-            this.logger.error(`Entorno "${data.environment}" no habilitado para autopublicación (evento ${eventId})`);
+        if (process.env.SHOPIFY_AUTOPUBLISH_ENABLED !== 'true') {
+            this.logger.error(`Autopublicación desactivada (evento ${eventId})`);
             return;
         }
 
@@ -51,7 +50,6 @@ export class PublishRequestsListener {
             .map((p: any) => ({
                 eventId,
                 companyId: data.companyId,
-                environment: data.environment,
                 productId: p.productId,
                 description: typeof p.description === 'string' && p.description.trim() ? p.description.trim() : null,
             }));

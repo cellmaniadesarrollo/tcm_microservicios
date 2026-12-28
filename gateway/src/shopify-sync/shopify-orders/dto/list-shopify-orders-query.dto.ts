@@ -3,8 +3,6 @@ import { Transform, Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class ListShopifyOrdersQueryDto {
-    @IsIn(['development', 'production']) environment!: 'development' | 'production';
-
     @IsOptional()
     @IsIn(['AWAITING_PAYMENT', 'PAID', 'TO_FULFILL', 'CANCELLED', 'REFUNDED'])
     filter?: 'AWAITING_PAYMENT' | 'PAID' | 'TO_FULFILL' | 'CANCELLED' | 'REFUNDED';

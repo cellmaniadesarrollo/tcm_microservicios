@@ -11,7 +11,7 @@
 - Secretos (`adminAccessToken`, `webhookSecret`, `storefrontToken`) siempre
   cifrados en BD. Nunca se devuelven por RPC; solo flags `has*`.
 - `getDecrypted()` es solo para uso interno entre módulos.
-- Unicidad: `(companyId, environment)`. Entornos: `development | production`.
+- Unicidad: `companyId` (una credencial por compañía).
 - Clave de cifrado en `SHOPIFY_CREDENTIALS_ENCRYPTION_KEY` (64 hex). Si se
   pierde o cambia, los secretos guardados no se pueden descifrar.
 

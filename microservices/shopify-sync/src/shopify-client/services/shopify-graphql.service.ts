@@ -1,7 +1,6 @@
 import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { ShopifyCredentialsService } from '../../shopify-credentials/services/shopify-credentials.service';
-import { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 
 @Injectable()
@@ -10,13 +9,12 @@ export class ShopifyGraphqlService {
 
     async request<T = any>(
         companyId: string,
-        environment: ShopifyEnvironment,
         query: string,
         variables: Record<string, unknown> = {},
     ): Promise<T> {
         let c;
         try {
-            c = await this.creds.getDecrypted(companyId, environment);
+            c = await this.creds.getDecrypted(companyId);
         } catch (e) {
             // getDecrypted lanza excepciones HTTP; en un handler RPC hay que envolverlas
             if (e instanceof HttpException) throw new RpcException(e);

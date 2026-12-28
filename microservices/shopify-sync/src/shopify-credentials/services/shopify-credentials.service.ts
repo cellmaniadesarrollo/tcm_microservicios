@@ -3,16 +3,13 @@ import { RpcException } from '@nestjs/microservices';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
-    ShopifyCredential,
-    ShopifyEnvironment,
-} from '../entities/shopify-credential.entity';
+    ShopifyCredential } from '../entities/shopify-credential.entity';
 import { CredentialsCryptoService } from './credentials-crypto.service';
 import { UpsertShopifyCredentialDto } from '../dto/upsert-shopify-credential.dto';
 
 export interface ShopifyCredentialsDecrypted {
     id: string;
     companyId: string;
-    environment: ShopifyEnvironment;
     shopDomain: string;
     apiVersion: string;
     adminAccessToken: string;
@@ -32,7 +29,7 @@ export class ShopifyCredentialsService {
     // ───────── Métodos expuestos por RPC (lanzan RpcException) ─────────
 
     async upsert(companyId: string, dto: UpsertShopifyCredentialDto) {
-        let entity = await this.findOrNull(companyId, dto.environment);
+        let entity = await this.findOrNull(companyId);
 
         if (!entity) {
             if (!dto.adminAccessToken || !dto.webhookSecret) {
@@ -42,10 +39,7 @@ export class ShopifyCredentialsService {
                     ),
                 );
             }
-            entity = this.repo.create({
-                companyId,
-                environment: dto.environment,
-            });
+            entity = this.repo.create({ companyId });
         }
 
         entity.shopDomain = dto.shopDomain;
@@ -69,14 +63,13 @@ export class ShopifyCredentialsService {
     }
 
     /** Vista segura: NUNCA devuelve secretos */
-    async getPublic(companyId: string, environment: ShopifyEnvironment) {
-        const entity = await this.findOrNull(companyId, environment);
+    async getPublic(companyId: string) {
+        const entity = await this.findOrNull(companyId);
 
         if (!entity) {
             return {
                 configured: false,
                 companyId,
-                environment,
                 isActive: false,
                 hasAdminAccessToken: false,
                 hasWebhookSecret: false,
@@ -88,40 +81,30 @@ export class ShopifyCredentialsService {
         return { configured: true, ...this.toPublic(entity) };
     }
 
-    async setActive(companyId: string, environment: ShopifyEnvironment, isActive: boolean) {
-        const entity = await this.findOrFailRpc(companyId, environment);
+    async setActive(companyId: string, isActive: boolean) {
+        const entity = await this.findOrFailRpc(companyId);
         entity.isActive = isActive;
         return this.toPublic(await this.repo.save(entity));
     }
 
     // ───────── Uso interno entre módulos (excepciones normales) ─────────
 
-    /**
-     * Lista todas las credenciales registradas (devuelve solo companyId y environment).
-     * Utilizado para tareas de inicialización o depuración global.
-     */
+    /** Lista las compañías con credenciales. */
     async listAll() {
         return this.repo.find({
-            select: {
-                companyId: true,
-                environment: true,
-            },
+            select: { companyId: true },
         });
     }
 
     /**
      * Solo para otros módulos (cliente GraphQL, webhooks HTTP).
-     * Lanza excepciones HTTP normales, NO RpcException, porque
-     * quien la llama puede ser un webhook HTTP y no un handler RPC.
+     * Lanza excepciones HTTP normales, NO RpcException.
      */
-    async getDecrypted(
-        companyId: string,
-        environment: ShopifyEnvironment,
-    ): Promise<ShopifyCredentialsDecrypted> {
-        const e = await this.findOrNull(companyId, environment);
+    async getDecrypted(companyId: string): Promise<ShopifyCredentialsDecrypted> {
+        const e = await this.findOrNull(companyId);
         if (!e) {
             throw new NotFoundException(
-                `Sin credenciales Shopify (${environment}) para la compañía ${companyId}`,
+                `Sin credenciales Shopify para la compañía ${companyId}`,
             );
         }
         return this.decrypt(e);
@@ -145,7 +128,6 @@ export class ShopifyCredentialsService {
         return {
             id: e.id,
             companyId: e.companyId,
-            environment: e.environment,
             shopDomain: e.shopDomain,
             apiVersion: e.apiVersion,
             adminAccessToken: this.crypto.decrypt(e.adminAccessTokenEnc),
@@ -157,16 +139,16 @@ export class ShopifyCredentialsService {
         };
     }
 
-    private findOrNull(companyId: string, environment: ShopifyEnvironment) {
-        return this.repo.findOne({ where: { companyId, environment } });
+    private findOrNull(companyId: string) {
+        return this.repo.findOne({ where: { companyId } });
     }
 
-    private async findOrFailRpc(companyId: string, environment: ShopifyEnvironment) {
-        const entity = await this.findOrNull(companyId, environment);
+    private async findOrFailRpc(companyId: string) {
+        const entity = await this.findOrNull(companyId);
         if (!entity) {
             throw new RpcException(
                 new NotFoundException(
-                    `Sin credenciales Shopify (${environment}) para la compañía ${companyId}`,
+                    `Sin credenciales Shopify para la compañía ${companyId}`,
                 ),
             );
         }
@@ -177,7 +159,6 @@ export class ShopifyCredentialsService {
         return {
             id: e.id,
             companyId: e.companyId,
-            environment: e.environment,
             shopDomain: e.shopDomain,
             apiVersion: e.apiVersion,
             hasAdminAccessToken: !!e.adminAccessTokenEnc,
