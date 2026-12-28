@@ -1,13 +1,12 @@
 import {
     Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, Unique, UpdateDateColumn,
 } from 'typeorm';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 export type PublishStatus = 'PUBLISHED' | 'DRAFT' | 'UNPUBLISHED' | 'INCOMPLETE';
 
 @Entity('shopify_product_links')
-@Unique('UQ_shopify_link_company_env_product', ['companyId', 'environment', 'productId'])
-@Index('idx_shopify_link_company_env', ['companyId', 'environment'])
+@Unique('UQ_shopify_link_company_env_product', ['companyId', 'productId'])
+@Index('idx_shopify_link_company_env', ['companyId'])
 export class ShopifyProductLink {
     @PrimaryGeneratedColumn('uuid')
     id!: string;
@@ -25,8 +24,6 @@ export class ShopifyProductLink {
         images?: { mediaId: string; erpImageId: string | null }[];
     } | null;
 
-    @Column({ type: 'varchar', length: 20 })
-    environment!: ShopifyEnvironment;
 
     /** id en products_replica (sin FK, la réplica se puede truncar) */
     @Column('uuid')

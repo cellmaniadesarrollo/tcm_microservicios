@@ -2,7 +2,6 @@ import {
     Column,
     CreateDateColumn,
     Entity,
-    Index,
     JoinColumn,
     ManyToOne,
     PrimaryGeneratedColumn,
@@ -11,24 +10,18 @@ import {
 } from 'typeorm';
 import { CompanyReplica } from '../../companies/entities/company-replica.entity';
 
-export type ShopifyEnvironment = 'development' | 'production';
-
 @Entity('shopify_credentials')
-@Unique('UQ_shopify_credentials_company_env', ['companyId', 'environment'])
+@Unique('UQ_shopify_credentials_company', ['companyId'])
 export class ShopifyCredential {
     @PrimaryGeneratedColumn('uuid')
     id!: string;
 
-    @Index()
     @Column('uuid')
     companyId!: string;
 
     @ManyToOne(() => CompanyReplica, { onDelete: 'CASCADE', nullable: false })
     @JoinColumn({ name: 'companyId' })
     company!: CompanyReplica;
-
-    @Column({ type: 'varchar', length: 20, default: 'development' })
-    environment!: ShopifyEnvironment;
 
     /** ej. teamcellmania-test.myshopify.com */
     @Column({ type: 'varchar', length: 255 })

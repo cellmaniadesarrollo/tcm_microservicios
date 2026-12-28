@@ -1,13 +1,11 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
-import type { ShopifyEnvironment } from '../../shopify-credentials/entities/shopify-credential.entity';
 
 @Entity('shopify_orders')
-@Unique('UQ_shopify_order', ['companyId', 'environment', 'shopifyOrderId'])
-@Index('idx_shopify_orders_list', ['companyId', 'environment', 'shopifyCreatedAt'])
+@Unique('UQ_shopify_order', ['companyId', 'shopifyOrderId'])
+@Index('idx_shopify_orders_list', ['companyId', 'shopifyCreatedAt'])
 export class ShopifyOrder {
     @PrimaryGeneratedColumn('uuid') id!: string;
     @Column('uuid') companyId!: string;
-    @Column({ type: 'varchar', length: 20 }) environment!: ShopifyEnvironment;
 
     @Column({ type: 'varchar', length: 100 }) shopifyOrderId!: string; // gid://shopify/Order/...
     @Column({ type: 'varchar', length: 50 }) name!: string;            // "#1001"

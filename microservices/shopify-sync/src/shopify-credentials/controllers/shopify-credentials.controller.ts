@@ -3,7 +3,6 @@ import { MessagePattern, Payload } from '@nestjs/microservices';
 import { InternalAuthInterceptor } from '../../interceptors/internal-auth.interceptor';
 import { ShopifyCredentialsService } from '../services/shopify-credentials.service';
 import { UpsertShopifyCredentialDto } from '../dto/upsert-shopify-credential.dto';
-import type { ShopifyEnvironment } from '../entities/shopify-credential.entity';
 
 /** Enmascara secretos antes de loguear */
 function safe(d: any) {
@@ -35,14 +34,14 @@ export class ShopifyCredentialsController {
     }
 
     @MessagePattern({ cmd: 'shopifyCredentials.get' })
-    get(@Payload() d: { companyId: string; environment: ShopifyEnvironment }) {
+    get(@Payload() d: { companyId: string }) {
         this.logger.debug(`📥 get recibido ${JSON.stringify(safe(d))}`);
-        return this.service.getPublic(d.companyId, d.environment);
+        return this.service.getPublic(d.companyId);
     }
 
     @MessagePattern({ cmd: 'shopifyCredentials.setActive' })
-    setActive(@Payload() d: { companyId: string; environment: ShopifyEnvironment; isActive: boolean }) {
+    setActive(@Payload() d: { companyId: string; isActive: boolean }) {
 
-        return this.service.setActive(d.companyId, d.environment, d.isActive);
+        return this.service.setActive(d.companyId, d.isActive);
     }
 }

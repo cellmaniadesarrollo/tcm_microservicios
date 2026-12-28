@@ -1,10 +1,4 @@
-import { IsIn } from 'class-validator';
-
-export class ShopifyCredentialQueryDto {
-    @IsIn(['development', 'production'])
-    environment!: 'development' | 'production';
-}
-// mismo archivo o aparte
+// Se elimina ShopifyCredentialQueryDto y queda solo este
 import { IsBoolean } from 'class-validator';
 
 export class SetShopifyCredentialActiveDto {
