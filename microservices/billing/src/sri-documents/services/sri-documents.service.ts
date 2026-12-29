@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { DiscountInput, DiscountsService } from '../../discounts/services/discounts.service';
 import { IssuersService } from '../../issuer/services/issuers.service';
 import { SriPaymentMethod } from '../../sri-catalogs/entities/sri-payment-method.entity';
@@ -41,7 +41,12 @@ export class SriDocumentsService {
     companyId: string,
     userId: string,
     dto: CreateInvoiceDto,
-    opts?: { skipStock?: boolean; link?: { source: DocumentLinkSource; sourceId: string } },
+    opts?: {
+      skipStock?: boolean;
+      link?: { source: DocumentLinkSource; sourceId: string };
+      /** Reemplaza la salida normal de stock (p. ej. consumir la reserva de un pedido). */
+      stockOut?: (m: EntityManager) => Promise<void>;
+    },
   ) {
     // idempotencia
     const prev = await this.ds.getRepository(SriDocument).findOne({
@@ -208,7 +213,7 @@ export class SriDocumentsService {
         );
 
         // 5) Descontar stock. Si no alcanza, lanza y se revierte la factura completa.
-        const stockLines = opts?.skipStock ? [] : this.stock.buildLines(savedLines);
+        const stockLines = opts?.skipStock || opts?.stockOut ? [] : this.stock.buildLines(savedLines);
         let stockState = 'NONE';
         if (stockLines.length) {
           try {
@@ -225,6 +230,12 @@ export class SriDocumentsService {
             throw new BadRequestException(this.stock.errorMessage(e));
           }
           stockState = 'ISSUED';
+          await m.update(SriDocument, { id: doc.id }, { stockState });
+        }
+
+        if (opts?.stockOut) {
+          await opts.stockOut(m);
+          stockState = 'ISSUED'; // así se devuelve el stock si el SRI no autoriza
           await m.update(SriDocument, { id: doc.id }, { stockState });
         }
 

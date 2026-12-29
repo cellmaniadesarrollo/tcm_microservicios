@@ -1,12 +1,21 @@
 import { Controller, Logger } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { CreateOrderInput, OrderLineInput, PaymentInput, ProofFile, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
+import { InvoiceOrderInput, SalesOrderInvoiceService } from '../services/sales-order-invoice.service';
 
 @Controller()
 export class SalesOrdersController {
     private readonly logger = new Logger(SalesOrdersController.name);
 
-    constructor(private readonly service: SalesOrdersService) { }
+    constructor(
+        private readonly service: SalesOrdersService,
+        private readonly invoicing: SalesOrderInvoiceService,
+    ) { }
+
+    @MessagePattern({ cmd: 'sales_order.invoice' })
+    invoice(@Payload() d: { id: string; dto: InvoiceOrderInput; user: UserCtx }) {
+        return this.invoicing.invoice(d.id, d.dto, d.user);
+    }
 
     @MessagePattern({ cmd: 'sales_order.create' })
     create(@Payload() d: { dto: CreateOrderInput; user: UserCtx }) {

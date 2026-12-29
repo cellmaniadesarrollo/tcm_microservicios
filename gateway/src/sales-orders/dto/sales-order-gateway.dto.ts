@@ -45,3 +45,13 @@ export class LinkOrderProductDto {
     @IsOptional() @IsString() @MaxLength(300) productName?: string;
     @IsOptional() @IsUUID() lotId?: string;
 }
+
+export class InvoiceSalesOrderDto {
+    @IsUUID() branchId!: string;
+    @IsOptional() @IsUUID() emissionPointId?: string;
+    @IsIn(['04', '05', '06', '07', '08']) buyerIdTypeCode!: string;
+    @IsString() @IsNotEmpty() @MaxLength(20) buyerIdNumber!: string;
+    @IsString() @IsNotEmpty() @MaxLength(300) buyerName!: string;
+    @IsOptional() @IsString() @MaxLength(300) buyerAddress?: string;
+    @IsOptional() @IsString() @MaxLength(255) buyerEmail?: string;
+}

@@ -3,7 +3,7 @@ import { Auth } from '../common/auth/decorators/auth.decorator';
 import { Groups } from '../common/auth/decorators/groups.decorator';
 import { User } from '../common/auth/decorators/user.decorator';
 import {
-    AddOrderPaymentDto, CreateSalesOrderDto, LinkOrderProductDto, OrderLineDto, VoidOrderPaymentDto,
+    AddOrderPaymentDto, CreateSalesOrderDto, InvoiceSalesOrderDto, LinkOrderProductDto, OrderLineDto, VoidOrderPaymentDto,
 } from './dto/sales-order-gateway.dto';
 import { SalesOrdersService } from './sales-orders.service';
 import { Req } from '@nestjs/common';
@@ -73,6 +73,11 @@ export class SalesOrdersController {
         @User() user: any,
     ) {
         return this.service.changeProduct(id, lineId, dto, this.ctx(user));
+    }
+
+    @Post(':id/invoice')
+    invoice(@Param('id', ParseUUIDPipe) id: string, @Body() dto: InvoiceSalesOrderDto, @User() user: any) {
+        return this.service.invoice(id, dto, this.ctx(user));
     }
 
     @Post(':id/cancel')

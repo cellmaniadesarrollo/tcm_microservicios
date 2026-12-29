@@ -56,6 +56,7 @@ export class ReservationsController {
                     const lot = lotById.get(r.lotId)!;
                     return {
                         lotId: r.lotId,
+                        unitId: r.unitId,
                         code: lot.code,
                         quantity: r.quantity,
                         salePrice: lot.salePrice,

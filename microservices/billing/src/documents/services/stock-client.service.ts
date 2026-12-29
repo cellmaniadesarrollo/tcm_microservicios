@@ -128,6 +128,10 @@ export class StockClientService implements OnModuleInit, OnModuleDestroy {
     return this.call('reservation.status', { orderId, user });
   }
 
+  consumeReservation(orderId: string, user: { companyId: string; userId: string }) {
+    return this.call('reservation.consume', { orderId, user });
+  }
+
   cancelReservation(orderId: string, user: { companyId: string; userId: string }) {
     return this.call('reservation.cancel', { orderId, user });
   }
