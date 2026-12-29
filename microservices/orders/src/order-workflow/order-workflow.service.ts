@@ -637,6 +637,7 @@ export class OrderWorkflowService {
         'pr.createdAt',
         'sourcing.id',
         'sourcing.precio',
+        'pr.precio_acordado',
       ])
       .where('pr.order_id IN (:...orderIds)', { orderIds })
       .andWhere('pr.estado != :cancelado', { cancelado: PartRequestStatus.CANCELADO })
@@ -659,6 +660,7 @@ export class OrderWorkflowService {
         precio_venta: pr.precio_venta != null ? Number(pr.precio_venta) : null,
         estado: pr.estado,
         precio_compra: pr.sourcing?.precio != null ? Number(pr.sourcing.precio) : null,
+        precio_acordado: pr.precio_acordado != null ? Number(pr.precio_acordado) : null,
       });
       porOrden.set(pr.order_id, lista);
     }
