@@ -56,6 +56,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONEY_SCALE = 10_000; // costo en 1/10 000
 
+const POST_DELIVERY_CODE = 'TRASPASO_POST_ENTREGA';
+const isDelivered = (o: OrderReplica) => o.status_name?.trim().toUpperCase() === 'ENTREGADA';
+
 const bad = (msg: string) => new RpcException(new BadRequestException(msg));
 const conflict = (msg: string) => new RpcException(new ConflictException(msg));
 const notFound = (msg: string) => new RpcException(new NotFoundException(msg));
@@ -223,6 +226,7 @@ export class StockVouchersService {
         em: EntityManager, ctx: Ctx, input: VoucherInput, reason: StockMovementReason, voucherId: string, hash: string,
     ): Promise<string[]> {
         const { companyId, userId } = ctx;
+        const isPostDelivery = reason.code === POST_DELIVERY_CODE;
 
         if (input.originVoucherId) throw bad('Una salida no referencia un vale de origen');
         if (!input.employeeId) throw bad('Indica el empleado que recibe el movimiento');
@@ -237,7 +241,9 @@ export class StockVouchersService {
         if (reason.orderLink === ReasonOrderLink.REQUIRED) {
             if (!input.orderId) throw bad(`El motivo ${reason.name} exige indicar la orden`);
             order = await this.loadOrder(em, companyId, input.orderId);
-            if (ORDER_STATUSES_BLOCK_ISSUE.includes(order.status_id)) {
+            if (isPostDelivery) {
+                if (!isDelivered(order)) throw bad(`La orden #${order.order_number} no está ENTREGADA`);
+            } else if (ORDER_STATUSES_BLOCK_ISSUE.includes(order.status_id)) {
                 throw bad(`La orden #${order.order_number} está en estado ${order.status_name} y no admite vincular repuestos`);
             }
         } else if (input.orderId) {
@@ -314,19 +320,54 @@ export class StockVouchersService {
 
         await this.insertLineUnits(em, input.lines.map((l, i) => ({ lineId: lineIds[i], unitIds: l.unitIds })));
 
-        if (order && input.needsReview) {
+        // Post-entrega no pasa por revisión: rechazarla intentaría un retorno que no se admite
+        if (order && input.needsReview && !isPostDelivery) {
             await em.insert(StockVoucherReview, { voucherId, companyId, status: 'PENDING' });
         }
 
         // Salida vinculada a una orden: se encola un SPARE_ASSIGNED por línea (misma transacción)
         if (!order) return [];
-        return this.enqueueSpareAssigned(em, {
+        const ids = await this.enqueueSpareAssigned(em, {
             companyId, voucherId, voucherCode: code,
             orderId: order.id,
             lines: lineRows,
+            countsForOrder: !isPostDelivery,
         });
-    }
+        if (!isPostDelivery) return ids;
 
+        // Post-entrega: además se pide el cobro por RabbitMQ
+        const products = await em.find(Product, {
+            where: { id: In(lineRows.map((l) => l.productId)), companyId },
+            relations: { productName: true },
+        });
+        const productById = new Map(products.map((p) => [p.id, p] as [string, Product]));
+
+        return [...ids, ...await this.outbox.enqueue(em, [{
+            companyId,
+            transport: 'RMQ',
+            topic: 'orders_spare_billing_queue',
+            eventType: 'spare.billing.requested',
+            key: `spare-billing:${voucherId}`,
+            payload: {
+                requestId: voucherId,
+                companyId,
+                orderId: order.id,
+                voucherId,
+                voucherCode: code,
+                requestedById: userId,
+                lines: lineRows.map((l) => {
+                    const product = productById.get(l.productId)!;
+                    return {
+                        movementId: l.id,
+                        sku: product.sku,
+                        productName: product.productName?.name ?? product.sku,
+                        quantity: l.quantity,
+                        unitPrice: Number(l.salePrice),
+                    };
+                }),
+            },
+        }])];
+    }
     // ───────────────────────── Retorno ─────────────────────────
 
     private async createIn(
@@ -1135,6 +1176,7 @@ export class StockVouchersService {
     }
 
     /** Un SPARE_ASSIGNED por línea de una salida con orden. Se encola con el `em` de la transacción. */
+    /** Un SPARE_ASSIGNED por línea de una salida con orden. Se encola con el `em` de la transacción. */
     private async enqueueSpareAssigned(
         em: EntityManager,
         p: {
@@ -1142,6 +1184,7 @@ export class StockVouchersService {
             voucherId: string;
             voucherCode: number;
             orderId: number;
+            countsForOrder: boolean;
             lines: Array<{
                 id: string; lineNo: number; productId: string; lotId: string;
                 quantity: number; salePrice: string; installationPrice: string | null;
@@ -1184,6 +1227,7 @@ export class StockVouchersService {
                     movementId: l.id,
                     orderId: p.orderId,
                     quantity: l.quantity,
+                    countsForOrder: p.countsForOrder,
                     spare: {
                         sku: product.sku,
                         productName: product.productName?.name ?? product.sku,
@@ -1681,6 +1725,7 @@ export class StockVouchersService {
     }
 
     /** Retorno (IN) de la orden donante + nueva salida (OUT) a la receptora, en una sola transacción. */
+    /** Retorno (IN) de la orden donante + nueva salida (OUT) a la receptora, en una sola transacción. */
     async transferBetweenOrders(dto: any, companyId: string, userId: string) {
         const clientRequestId = asUuid(dto?.clientRequestId, 'clientRequestId');
         const originLineId = asUuid(dto?.originLineId, 'La línea de origen');
@@ -1688,6 +1733,7 @@ export class StockVouchersService {
         if (!Number.isInteger(toOrderId) || toOrderId <= 0) throw bad('La orden receptora no es válida');
         const qty = dto?.quantity == null ? 1 : Number(dto.quantity);
         if (!Number.isInteger(qty) || qty <= 0) throw bad('La cantidad no es válida');
+        const postDelivery = dto?.postDelivery === true;
 
         const replay = (t: StockVoucherTransfer) => ({
             transferId: t.id, returnVoucherId: t.returnVoucherId, issueVoucherId: t.issueVoucherId, replayed: true,
@@ -1739,8 +1785,9 @@ export class StockVouchersService {
 
                 const inReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'TRASPASO_ORDEN', status: true } });
                 if (!inReason) throw bad('Falta el motivo TRASPASO_ORDEN');
-                const outReason = await em.findOne(StockMovementReason, { where: { companyId, code: 'REPARACION_DANO', status: true } });
-                if (!outReason) throw bad('Falta el motivo REPARACION_DANO');
+                const outCode = postDelivery ? POST_DELIVERY_CODE : 'REPARACION_DANO';
+                const outReason = await em.findOne(StockMovementReason, { where: { companyId, code: outCode, status: true } });
+                if (!outReason) throw bad(`Falta el motivo ${outCode}`);
 
                 const ctx: Ctx = { companyId, userId };
                 const mk = (obj: any) => {

@@ -18,6 +18,7 @@ import { StockVouchersCancellationController } from './stock-vouchers-cancellati
 import { StockVoucherReview } from './entities/stock-voucher-review.entity';
 import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
 import { StockVoucherTransfer } from './entities/stock-voucher-transfer.entity';
+import { ClientsModule, Transport } from '@nestjs/microservices';
 
 @Module({
   imports: [

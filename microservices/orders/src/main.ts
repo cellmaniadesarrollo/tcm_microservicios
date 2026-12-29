@@ -22,7 +22,7 @@ async function bootstrap() {
         persistent: false,
       },
     });
- 
+
     app.connectMicroservice<MicroserviceOptions>({
       transport: Transport.RMQ,
       options: {
@@ -30,6 +30,16 @@ async function bootstrap() {
         queue: 'orders_queue_sync',
         queueOptions: { durable: true },
         persistent: true,
+      },
+    });
+    app.connectMicroservice<MicroserviceOptions>({
+      transport: Transport.RMQ,
+      options: {
+        urls: [process.env.RABBIT_URL || 'amqp://rabbitmq:5672'],
+        queue: 'orders_spare_billing_queue',
+        queueOptions: { durable: true },
+        noAck: false, // el handler hace ack cuando ya guardó la solicitud
+        prefetchCount: 1,
       },
     });
     // ── 3. Interceptor global y microservicios ──

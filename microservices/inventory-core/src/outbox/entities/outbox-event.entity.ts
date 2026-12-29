@@ -60,4 +60,7 @@ export class OutboxEvent {
 
     @Column({ name: 'sent_at', type: 'timestamptz', nullable: true })
     sentAt?: Date | null;
+
+    @Column({ type: 'varchar', length: 10, default: 'KAFKA' })
+    transport!: 'KAFKA' | 'RMQ';
 }
