@@ -60,4 +60,7 @@ export class ListDocumentsQueryDto {
     @IsOptional()
     @IsIn(['PENDING', 'CHECKED'], { message: 'checkStatus debe ser PENDING o CHECKED' })
     checkStatus?: 'PENDING' | 'CHECKED';
+
+    @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+    lotCode?: number;
 }
