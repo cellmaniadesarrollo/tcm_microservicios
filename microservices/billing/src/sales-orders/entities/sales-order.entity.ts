@@ -41,6 +41,7 @@ export class SalesOrderLine {
     @Column({ name: 'replaced_by_name', type: 'varchar', length: 150, nullable: true }) replacedByName!: string | null;
     @Column({ name: 'product_sku', type: 'varchar', length: 80, nullable: true }) productSku!: string | null;
     @Column({ name: 'product_name', type: 'varchar', length: 300, nullable: true }) productName!: string | null;
+    @Column({ name: 'lot_codes', type: 'varchar', length: 200, nullable: true }) lotCodes!: string | null;
 }
 
 /** Los pagos nunca se borran ni se editan: solo se anulan. */

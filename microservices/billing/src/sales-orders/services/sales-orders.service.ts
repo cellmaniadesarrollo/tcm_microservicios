@@ -8,6 +8,7 @@ import {
 } from '../entities/sales-order.entity';
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
+import { LotReplica } from '../../lots-replica/entities/lot-replica.entity';
 
 export interface UserCtx { userId: string; companyId: string }
 export interface OrderLineInput {
@@ -86,6 +87,7 @@ export class SalesOrdersService {
                     products: own.filter((l) => l.productId).map((l) => ({
                         sku: info.get(l.productId!)?.sku ?? l.productSku,
                         name: info.get(l.productId!)?.name ?? l.productName,
+                        lot: l.lotCodes,
                     })),
                     paidTotal: money(paidC),
                     balance: money(cents(o.total) - paidC),
@@ -118,6 +120,7 @@ export class SalesOrdersService {
                 }
                 for (const r of res.lines) reserved.set(r.orderLineId, r.reservedQuantity);
                 await this.syncPrices(id, user.companyId, res.lines);
+                await this.saveLots(res.lines, user.companyId);
                 order = await this.mustFind(em, id, user.companyId);
                 all = await em.find(SalesOrderLine, { where: { orderId: id } });
             } catch (e: any) {
@@ -229,7 +232,7 @@ export class SalesOrdersService {
     }
 
     /** Enlaza una línea POR IDENTIFICAR con un producto real; luego se reserva. */
-        async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx, productSku?: string, productName?: string) {
+    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx, productSku?: string, productName?: string) {
         if (!productId) throw bad('Elige el producto');
         await this.ds.transaction(async (em) => {
             const order = await this.mustFind(em, orderId, user.companyId, true);
@@ -237,7 +240,12 @@ export class SalesOrdersService {
             const line = await em.findOne(SalesOrderLine, { where: { id: lineId, orderId, replacedAt: IsNull() } });
             if (!line) throw bad('La línea no existe');
             if (line.productId) throw bad('La línea ya tiene un producto');
-            await em.update(SalesOrderLine, { id: lineId }, { productId });
+            const product = await em.findOne(ProductReplica, { where: { id: productId, companyId: user.companyId } });
+            await em.update(SalesOrderLine, { id: lineId }, {
+                productId,
+                productSku: product?.sku ?? productSku ?? null,
+                productName: product?.name ?? productName ?? null,
+            });
         });
         return this.findOne(orderId, user);
     }
@@ -335,6 +343,22 @@ export class SalesOrdersService {
         if (!ids.length) return new Map<string, ProductReplica>();
         const products = await this.ds.manager.find(ProductReplica, { where: { id: In(ids), companyId } });
         return new Map(products.map((p) => [p.id, p]));
+    }
+
+    private async saveLots(reservations: any[], companyId: string) {
+        for (const r of reservations) {
+            const lots: any[] = r.lots ?? [];
+            const ids = lots.map((l) => l.lotId ?? l.id).filter(Boolean);
+            const replicas = ids.length
+                ? await this.ds.manager.find(LotReplica, { where: { id: In(ids), companyId } })
+                : [];
+            const codes = lots
+                .map((l) => l.code ?? l.lotCode ?? replicas.find((x) => x.id === (l.lotId ?? l.id))?.code)
+                .filter((c) => c != null);
+            await this.ds.manager.update(SalesOrderLine, { id: r.orderLineId }, {
+                lotCodes: [...new Set(codes)].join(', ') || null,
+            });
+        }
     }
 
     private async mustFind(em: EntityManager, id: string, companyId: string, lock = false) {
