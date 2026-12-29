@@ -621,6 +621,7 @@ export class OrderWorkflowService {
 
     const rows = await this.partRequestRepo
       .createQueryBuilder('pr')
+      .leftJoin('pr.sourcing', 'sourcing')
       .select([
         'pr.id',
         'pr.order_id',
@@ -634,12 +635,14 @@ export class OrderWorkflowService {
         'pr.precio_venta',
         'pr.estado',
         'pr.createdAt',
+        'sourcing.id',
+        'sourcing.precio',
+        'pr.precio_acordado',
       ])
       .where('pr.order_id IN (:...orderIds)', { orderIds })
       .andWhere('pr.estado != :cancelado', { cancelado: PartRequestStatus.CANCELADO })
       .orderBy('pr.createdAt', 'ASC')
       .getMany();
-
     const porOrden = new Map<number, any[]>();
     for (const pr of rows) {
       const lista = porOrden.get(pr.order_id) ?? [];
@@ -656,6 +659,8 @@ export class OrderWorkflowService {
         // decimal de Postgres llega como string
         precio_venta: pr.precio_venta != null ? Number(pr.precio_venta) : null,
         estado: pr.estado,
+        precio_compra: pr.sourcing?.precio != null ? Number(pr.sourcing.precio) : null,
+        precio_acordado: pr.precio_acordado != null ? Number(pr.precio_acordado) : null,
       });
       porOrden.set(pr.order_id, lista);
     }
@@ -1069,12 +1074,12 @@ export class OrderWorkflowService {
 
       (order as any).invoice = invoice
         ? {
-            id: invoice.id,
-            status: invoice.status,
-            number: invoice.legacy_invoice_number ?? null,
-            error_message: invoice.error_message ?? null,
-            createdAt: invoice.createdAt,
-          }
+          id: invoice.id,
+          status: invoice.status,
+          number: invoice.legacy_invoice_number ?? null,
+          error_message: invoice.error_message ?? null,
+          createdAt: invoice.createdAt,
+        }
         : null;
 
       (order as any).invoiceActions = {
