@@ -17,6 +17,7 @@ export interface ReserveLineInput {
     orderLineId: string;
     productId: string;
     quantity: number;
+    lotId?: string;
 }
 
 /** Todos los métodos deben llamarse dentro de una transacción. */
@@ -38,6 +39,16 @@ export class ReservationsService {
             if (!exists) await em.insert(ReservationRequest, { ...line, companyId, branchId });
         }
         await this.fulfil(em, companyId, branchId, lines.map((l) => l.productId));
+
+        // Con lote elegido: se aparta completo o no se aparta nada (el error revierte la transacción)
+        for (const line of lines.filter((l) => l.lotId)) {
+            const req = await em.findOneOrFail(ReservationRequest, {
+                where: { orderLineId: line.orderLineId, companyId },
+            });
+            if (req.status !== ReservationStatus.ACTIVE || req.lotId !== line.lotId || req.reservedQuantity < req.quantity) {
+                throw bad('El lote de este ingreso no tiene suficiente stock disponible para facturar');
+            }
+        }
     }
 
     /** Reparte el stock disponible entre los pedidos pendientes, del más antiguo al más nuevo. */
@@ -61,7 +72,10 @@ export class ReservationsService {
 
             // Solo lotes que se puedan facturar, los más antiguos primero
             const lots = await em.find(Lot, {
-                where: { companyId, productId: req.productId, billableInSales: true },
+                where: {
+                    companyId, productId: req.productId, billableInSales: true,
+                    ...(req.lotId ? { id: req.lotId } : {}),
+                },
                 order: { createdAt: 'ASC', code: 'ASC' },
             });
             if (!lots.length) continue;

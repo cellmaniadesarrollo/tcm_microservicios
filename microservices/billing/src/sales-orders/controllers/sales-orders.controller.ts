@@ -39,8 +39,8 @@ export class SalesOrdersController {
     }
 
     @MessagePattern({ cmd: 'sales_order.link_product' })
-    linkProduct(@Payload() d: { id: string; lineId: string; productId: string; productSku?: string; productName?: string; user: UserCtx }) {
-        return this.service.linkProduct(d.id, d.lineId, d.productId, d.user, d.productSku, d.productName);
+    linkProduct(@Payload() d: { id: string; lineId: string; productId: string; productSku?: string; productName?: string; lotId?: string; user: UserCtx }) {
+        return this.service.linkProduct(d.id, d.lineId, d.productId, d.user, d.productSku, d.productName, d.lotId);
     }
 
     @MessagePattern({ cmd: 'sales_order.cancel' })

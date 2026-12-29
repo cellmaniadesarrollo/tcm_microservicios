@@ -232,7 +232,8 @@ export class SalesOrdersService {
     }
 
     /** Enlaza una línea POR IDENTIFICAR con un producto real; luego se reserva. */
-    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx, productSku?: string, productName?: string) {
+    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx,
+        productSku?: string, productName?: string, lotId?: string) {
         if (!productId) throw bad('Elige el producto');
         await this.ds.transaction(async (em) => {
             const order = await this.mustFind(em, orderId, user.companyId, true);
@@ -246,6 +247,14 @@ export class SalesOrdersService {
                 productSku: product?.sku ?? productSku ?? null,
                 productName: product?.name ?? productName ?? null,
             });
+            // Con lote elegido se reserva ya: si falla, la línea no queda vinculada
+            if (lotId) {
+                try {
+                    await this.stock.reserve(orderId, user, [{ orderLineId: lineId, productId, quantity: line.quantity, lotId }]);
+                } catch (e: any) {
+                    throw bad(this.stock.errorMessage(e));
+                }
+            }
         });
         return this.findOne(orderId, user);
     }
