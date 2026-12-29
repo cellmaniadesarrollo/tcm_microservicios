@@ -130,21 +130,21 @@ export function buildDocumentsUnion(companyId: string, q: ListDocumentsQueryDto)
         }
         branches.push(`
       SELECT 'rcp'::text AS tbl, r.kind::text AS kind,
-             r.id, r.branch_id, r.series::text, r.sequence::text,
-             r.status_code::text,
-             to_char(r.issue_date, 'YYYY-MM-DD'), r.created_at,
-             r.buyer_name::text, r.buyer_id_number::text,
-             NULL::text, r.total,
-             r.created_by_id, r.created_by_name::text,
-             NULL::text, r.related_receipt_id,
-             NULL::text,
-             NULL::int, NULL::text,
-             (pc.id IS NOT NULL),
-             pc.checked_by_name::text,
-             pc.checked_at,
-             pc.notes::text,
-             (r.kind = 'RECIBO' AND r.status_code = 'EMITIDO' AND pc.id IS NULL),
-             r.payment_method::text
+             r.id, r.branch_id, r.series::text AS series, r.sequence::text AS sequence,
+             r.status_code::text AS status_code,
+             to_char(r.issue_date, 'YYYY-MM-DD') AS issue_date, r.created_at,
+             r.buyer_name::text AS buyer_name, r.buyer_id_number::text AS buyer_id_number,
+             NULL::text AS buyer_email, r.total,
+             r.created_by_id, r.created_by_name::text AS created_by_name,
+             NULL::text AS reason, r.related_receipt_id AS ref_id,
+             NULL::text AS error_message,
+             NULL::int AS attempts, NULL::text AS authorization_number,
+             (pc.id IS NOT NULL) AS is_checked,
+             pc.checked_by_name::text AS checked_by_name,
+             pc.checked_at AS checked_at,
+             pc.notes::text AS check_notes,
+             (r.kind = 'RECIBO' AND r.status_code = 'EMITIDO' AND pc.id IS NULL) AS can_check,
+             r.payment_method::text AS payment_methods
       FROM receipts r
       LEFT JOIN payment_checks pc
              ON pc.document_type = 'RECEIPT' AND pc.document_id = r.id AND pc.company_id = ${co}
