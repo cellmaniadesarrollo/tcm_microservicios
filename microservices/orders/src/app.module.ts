@@ -30,6 +30,7 @@ import { PurchaseLeadModule } from './purchase-lead/purchase-lead.module';
 import { DevicePurchasesModule } from './device-purchases/device-purchases.module';
 import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
 import { OrderPartSwapsModule } from './order-part-swaps/order-part-swap.module';
+import { SalesOrderRequestsModule } from './sales-order-requests/sales-order-requests.module';
 
 @Module({
   imports: [
@@ -61,7 +62,8 @@ import { OrderPartSwapsModule } from './order-part-swaps/order-part-swap.module'
     PurchaseLeadModule,
     DevicePurchasesModule,
     DeviceIntakesModule,
-    OrderPartSwapsModule
+    OrderPartSwapsModule,
+    SalesOrderRequestsModule
   ],
   controllers: [AppController],
   providers: [AppService],

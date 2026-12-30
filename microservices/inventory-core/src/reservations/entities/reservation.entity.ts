@@ -38,6 +38,10 @@ export class ReservationRequest {
     /** Define el turno: el pedido más antiguo recibe stock primero. */
     @CreateDateColumn({ name: 'created_at' })
     createdAt!: Date;
+
+    /** Lote exigido. null = el más antiguo con stock. */
+    @Column({ name: 'lot_id', type: 'uuid', nullable: true })
+    lotId!: string | null;
 }
 
 /** De qué lote (y qué equipo, si es serializado) se apartó el stock. */

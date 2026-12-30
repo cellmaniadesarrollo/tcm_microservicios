@@ -8,6 +8,7 @@ export class ReservationLineDto {
     orderLineId!: string;
     productId!: string;
     quantity!: number;
+    lotId?: string;
 }
 
 export class CreateReservationDto {

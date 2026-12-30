@@ -29,6 +29,7 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
 import { CatalogScraperModule } from './catalog-scraper/catalog-scraper.module';
 import { BillingPaymentChecksModule } from './billing-payment-checks/billing-payment-checks.module';
 import { PartSwapsModule } from './part-swaps/part-swaps.module';
+import { SalesOrdersModule } from './sales-orders/sales-orders.module';
 
 @Module({
   imports: [
@@ -59,7 +60,8 @@ import { PartSwapsModule } from './part-swaps/part-swaps.module';
     DeviceIntakesModule,
     CatalogScraperModule,
     BillingPaymentChecksModule,
-    PartSwapsModule
+    PartSwapsModule,
+    SalesOrdersModule
   ],
   controllers: [AppController],
   providers: [AppService],

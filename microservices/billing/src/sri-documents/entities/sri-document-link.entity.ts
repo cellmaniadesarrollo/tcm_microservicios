@@ -2,6 +2,7 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 
 export enum DocumentLinkSource {
     ORDERS = 'ORDERS',
+    SALES_ORDER = 'SALES_ORDER',
     // futuros: POS, ECOMMERCE, etc.
 }
 

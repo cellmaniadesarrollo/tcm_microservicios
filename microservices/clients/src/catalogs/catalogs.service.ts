@@ -38,8 +38,8 @@ export class CatalogsService implements OnModuleInit {
       { name: 'CÉDULA', code: '05', allowsBilling: true, isForCompany: false },
       { name: 'RUC', code: '04', allowsBilling: true, isForCompany: true },
       { name: 'PASAPORTE', code: '06', allowsBilling: true, isForCompany: false },
-      { name: 'CONSUMIDOR FINAL', code: '07', allowsBilling: true, isForCompany: false },
-      { name: 'IDENTIFICACIÓN DEL EXTERIOR', code: '08', allowsBilling: true, isForCompany: false },
+      { name: 'CONSUMIDOR FINAL', code: '07', allowsBilling: false, isForCompany: false },
+      { name: 'IDENTIFICACIÓN DEL EXTERIOR', code: '08', allowsBilling: false, isForCompany: false },
     ];
 
     for (const item of migrations) {
