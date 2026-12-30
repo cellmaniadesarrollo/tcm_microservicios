@@ -54,9 +54,24 @@ export class BillingEventsListener {
         });
     }
 
-    /** Reimpresión pedida desde el botón "Imprimir". */
+    /** Reimpresión pedida desde el botón "Imprimir", y tickets de pedidos. */
     private async handlePrintRequest(d: any) {
         if (!d?.documentId || !d?.companyId || !d.printRequestId) return;
+
+        // Pedido o abono: billing ya envía el ticket armado
+        if (d.kind === 'PEDIDO') {
+            await this.safePrint({
+                documentId: d.documentId,
+                requestId: d.printRequestId,
+                companyId: d.companyId,
+                establishment: d.establishment,
+                label: `PEDIDO ${d.number}`,
+                path: '/facturacion/imprimir-pedido',
+                build: () => d.ticket,
+            });
+            return;
+        }
+
         const isInvoice = d.kind === 'FACTURA';
         await this.safePrint({
             documentId: d.documentId,

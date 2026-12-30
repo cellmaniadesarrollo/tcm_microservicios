@@ -10,6 +10,8 @@ import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 import { LotReplica } from '../../lots-replica/entities/lot-replica.entity';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
+import { randomUUID } from 'crypto';
+import { ReceiptsService } from '../../receipts/services/receipts.service';
 
 export interface UserCtx { userId: string; companyId: string }
 export interface OrderLineInput {
@@ -24,6 +26,14 @@ export interface PaymentInput {
     clientRequestId: string; amount: number; method: string; reference?: string;
 }
 export interface ProofFile { buffer: string; originalname: string; mimetype: string }
+
+export interface PrintOrderInput {
+    type: 'PEDIDO' | 'ABONO'; paymentId?: string; copy?: boolean;
+}
+const PAYMENT_NAMES: Record<string, string> = {
+    '01': 'EFECTIVO', '15': 'COMPENSACION', '16': 'T. DEBITO', '17': 'DINERO ELECT.',
+    '18': 'T. PREPAGO', '19': 'T. CREDITO', '20': 'TRANSFERENCIA', '21': 'ENDOSO',
+};
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const cents = (v: number | string) => Math.round(Number(v) * 100);
@@ -40,6 +50,7 @@ export class SalesOrdersService {
         private readonly stock: StockClientService,
         private readonly s3: AwsS3Service,
         private readonly kafka: KafkaProducerService,
+        private readonly receipts: ReceiptsService,
     ) { }
 
     async create(dto: CreateOrderInput, user: UserCtx) {
@@ -379,7 +390,7 @@ export class SalesOrdersService {
         return lines.reduce((s, l) => s + (l.finalTotal !== null ? cents(l.finalTotal) : cents(l.unitPrice) * l.quantity), 0);
     }
 
-    private sumPaid(payments: SalesOrderPayment[]) {
+    private sumPaid(payments: Pick<SalesOrderPayment, 'amount' | 'voidedAt'>[]) {
         return payments.filter((p) => !p.voidedAt).reduce((s, p) => s + cents(p.amount), 0);
     }
 
@@ -413,5 +424,68 @@ export class SalesOrdersService {
         });
         if (!order) throw bad('El pedido no existe');
         return order;
+    }
+
+    async print(orderId: string, dto: PrintOrderInput, user: UserCtx, branchId?: string) {
+        if (!branchId) throw bad('Tu sesión no tiene sucursal asignada');
+        const establishment = await this.receipts.establishmentForBranch(user.companyId, branchId);
+        const order = await this.findOne(orderId, user);
+
+        const active = order.payments
+            .map((p, i) => ({ ...p, numero: i + 1 }))
+            .filter((p) => !p.voidedAt);
+        let payments = active;
+        let paidC = this.sumPaid(active);
+
+        if (dto.type === 'ABONO') {
+            const index = active.findIndex((p) => p.id === dto.paymentId);
+            if (index < 0) throw bad('El pago no existe o está anulado');
+            payments = [active[index]];
+            // Saldo tal como quedó con ese pago
+            paidC = this.sumPaid(active.slice(0, index + 1));
+        }
+
+        const printRequestId = randomUUID();
+        const ok = await this.kafka.emit(
+            'ms.billing.document.print',
+            'billing.document.print',
+            {
+                documentId: orderId,
+                companyId: user.companyId,
+                kind: 'PEDIDO',
+                number: order.number,
+                establishment,
+                printRequestId,
+                ticket: {
+                    tipo: dto.type,
+                    numero: order.number,
+                    cliente: order.customerName,
+                    fecha: order.createdAt,
+                    precio_confirmado: order.priceConfirmed,
+                    items: order.lines.map((l) => ({
+                        cantidad: l.quantity,
+                        descripcion: l.description,
+                        total: Number(l.finalTotal ?? Number(l.unitPrice) * l.quantity),
+                    })),
+                    total: Number(order.total),
+                    abonado: paidC / 100,
+                    saldo: (cents(order.total) - paidC) / 100,
+                    abonos: payments.map((p) => ({
+                        numero: p.numero,
+                        monto: Number(p.amount),
+                        forma: PAYMENT_NAMES[p.method] ?? p.method,
+                        fecha: p.paidAt,
+                        referencia: p.reference,
+                        cobrado_por: p.collectedByName,
+                    })),
+                    notas: order.notes,
+                    es_copia: !!dto.copy,
+                },
+            },
+            orderId,
+            `order-print-${printRequestId}`,
+        );
+        if (!ok) throw bad('No se pudo encolar la impresión');
+        return { queued: true };
     }
 }

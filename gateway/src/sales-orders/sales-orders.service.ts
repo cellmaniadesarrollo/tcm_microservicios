@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { BillingServiceClient } from '../common/microservices/billing-service-client';
 import {
     AddOrderPaymentDto, CreateSalesOrderDto, InvoiceSalesOrderDto, LinkOrderProductDto, OrderLineDto,
+    PrintSalesOrderDto,
 } from './dto/sales-order-gateway.dto';
 
 /** Billing consulta inventario dentro de estas llamadas: necesita más margen. */
@@ -51,5 +52,9 @@ export class SalesOrdersService {
 
     cancel(id: string, user: UserCtx) {
         return this.send('cancel', user, { id });
+    }
+
+    print(id: string, dto: PrintSalesOrderDto, branchId: string | undefined, user: UserCtx) {
+        return this.send('print', user, { id, dto, branchId });
     }
 }

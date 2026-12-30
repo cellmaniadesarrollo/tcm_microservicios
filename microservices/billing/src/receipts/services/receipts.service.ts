@@ -495,4 +495,10 @@ export class ReceiptsService {
       throw e;
     }
   }
+
+    /** "001" o "002": la misma serie con la que salen los recibos de la sucursal. */
+  async establishmentForBranch(companyId: string, branchId: string) {
+    const series = await this.sequences.seriesForBranch(companyId, branchId);
+    return String(series).slice(0, 3);
+  }
 }

@@ -1,6 +1,6 @@
 import { Controller, Logger } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
-import { CreateOrderInput, OrderLineInput, PaymentInput, ProofFile, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
+import { CreateOrderInput, OrderLineInput, PaymentInput, PrintOrderInput, ProofFile, SalesOrdersService, UserCtx } from '../services/sales-orders.service';
 import { InvoiceOrderInput, SalesOrderInvoiceService } from '../services/sales-order-invoice.service';
 
 @Controller()
@@ -60,5 +60,10 @@ export class SalesOrdersController {
     @MessagePattern({ cmd: 'sales_order.change_product' })
     changeProduct(@Payload() d: { id: string; lineId: string; dto: OrderLineInput; user: UserCtx }) {
         return this.service.changeProduct(d.id, d.lineId, d.dto, d.user);
+    }
+
+    @MessagePattern({ cmd: 'sales_order.print' })
+    print(@Payload() d: { id: string; dto: PrintOrderInput; branchId?: string; user: UserCtx }) {
+        return this.service.print(d.id, d.dto, d.user, d.branchId);
     }
 }

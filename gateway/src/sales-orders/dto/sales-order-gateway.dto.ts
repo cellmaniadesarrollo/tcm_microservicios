@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-    ArrayNotEmpty, IsArray, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive,
-    IsString, IsUUID, MaxLength, Min, ValidateNested,
+    ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive,
+    IsString, IsUUID, Matches, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 
 /** Códigos de forma de pago del SRI, los mismos de facturación. */
@@ -55,4 +55,10 @@ export class InvoiceSalesOrderDto {
     @IsString() @IsNotEmpty() @MaxLength(300) buyerName!: string;
     @IsOptional() @IsString() @MaxLength(300) buyerAddress?: string;
     @IsOptional() @IsString() @MaxLength(255) buyerEmail?: string;
+}
+
+export class PrintSalesOrderDto {
+    @IsIn(['PEDIDO', 'ABONO']) type!: 'PEDIDO' | 'ABONO';
+    @IsOptional() @IsUUID() paymentId?: string;
+    @IsOptional() @IsBoolean() copy?: boolean;
 }
