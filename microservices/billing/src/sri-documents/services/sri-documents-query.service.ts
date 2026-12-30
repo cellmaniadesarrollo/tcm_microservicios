@@ -15,12 +15,17 @@ import { buildDocumentsUnion } from '../helpers/documents-union.helper';
 import { formatDocumentNumber } from '../helpers/document-number.helper';
 import { formatReceiptNumber } from '../../receipts/helpers/receipt-number.helper';
 import { ListDocumentsQueryDto } from '../dto/list-sri-documents-query.dto';
+import { LotReplica } from '../../lots-replica/entities/lot-replica.entity';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 
 @Injectable()
 export class SriDocumentsQueryService {
     constructor(private readonly ds: DataSource) { }
 
     async list(companyId: string, q: ListDocumentsQueryDto) {
+        if (q.lotCode && !q.search?.trim()) {
+            throw new RpcException({ status: 400, message: 'Para buscar por lote se necesita el SKU' });
+        }
         if (q.dateFrom && q.dateTo && q.dateFrom > q.dateTo) {
             throw new RpcException({ status: 400, message: 'dateFrom no puede ser mayor que dateTo' });
         }
@@ -115,6 +120,8 @@ export class SriDocumentsQueryService {
             branches.map((b): [string, string] => [b.id, b.name]),
         );
 
+        const productsBy = await this.loadProducts(sriIds, rcpIds);
+
         return rows.map((r) => {
             const isSri = r.tbl === 'sri';
             const link = isSri ? linkBy.get(r.id) : undefined;
@@ -147,6 +154,7 @@ export class SriDocumentsQueryService {
                 sourceId: link?.sourceId ?? null,
                 linesCount: agg?.linesCount ?? 0,
                 itemsCount: Number(agg?.itemsCount ?? 0),
+                products: productsBy.get(r.id) ?? [],
                 // Revisión de pagos
                 isChecked: !!r.is_checked,
                 checkedByName: r.checked_by_name ?? null,
@@ -158,6 +166,44 @@ export class SriDocumentsQueryService {
                     : [],
             };
         });
+    }
+
+    private async loadProducts(sriIds: string[], rcpIds: string[]) {
+        const [sri, rcp] = await Promise.all([
+            sriIds.length
+                ? this.ds.getRepository(SriDocumentLine).find({ where: { documentId: In(sriIds) }, order: { position: 'ASC' } })
+                : Promise.resolve([] as SriDocumentLine[]),
+            rcpIds.length
+                ? this.ds.getRepository(ReceiptLine).find({ where: { receiptId: In(rcpIds) }, order: { position: 'ASC' } })
+                : Promise.resolve([] as ReceiptLine[]),
+        ]);
+        const lines = [
+            ...sri.map((l) => ({ docId: l.documentId, line: l })),
+            ...rcp.map((l) => ({ docId: l.receiptId, line: l })),
+        ];
+        const lotIds = [...new Set(lines.map((x) => x.line.lotId).filter(Boolean))] as string[];
+        const productIds = [...new Set(lines.map((x) => x.line.productId).filter(Boolean))] as string[];
+
+        const [lots, products] = await Promise.all([
+            lotIds.length ? this.ds.getRepository(LotReplica).findBy({ id: In(lotIds) }) : Promise.resolve([] as LotReplica[]),
+            productIds.length ? this.ds.getRepository(ProductReplica).findBy({ id: In(productIds) }) : Promise.resolve([] as ProductReplica[]),
+        ]);
+        const lotBy = new Map(lots.map((l) => [l.id, l.code] as const));
+        const skuBy = new Map(products.map((p) => [p.id, p.sku] as const));
+
+        const result = new Map<string, any[]>();
+        for (const { docId, line } of lines) {
+            const list = result.get(docId) ?? [];
+            list.push({
+                id: line.id,
+                sku: (line.productId && skuBy.get(line.productId)) || line.mainCode,
+                name: line.description,
+                quantity: Number(line.quantity),
+                lotCode: (line.lotId && lotBy.get(line.lotId)) || null,
+            });
+            result.set(docId, list);
+        }
+        return result;
     }
 
     /** Opciones para los selects. Van por compañía, no por los filtros activos. */
