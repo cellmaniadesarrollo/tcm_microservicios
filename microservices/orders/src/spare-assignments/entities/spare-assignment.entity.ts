@@ -10,6 +10,7 @@ export enum SpareAssignmentStatus {
     ACTIVE = 'active',
     CANCELLATION_REQUESTED = 'cancellation_requested',
     RETURNED = 'returned',
+    POST_DELIVERY = 'post_delivery',
 }
 export const SPARE_ORIGIN = {
     LEGACY: 'legacy',
@@ -85,4 +86,7 @@ export class SpareAssignment {
     /** Quien hizo la salida (para created_by_id del extra). */
     @Column({ type: 'uuid', nullable: true })
     created_by_id!: string | null;
+
+    @Column({ type: 'boolean', default: true })
+    counts_for_order!: boolean;
 }

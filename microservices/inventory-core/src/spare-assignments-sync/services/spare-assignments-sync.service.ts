@@ -8,10 +8,10 @@ export class SpareAssignmentsSyncService {
     constructor(private readonly dataSource: DataSource) { }
 
     /**
-     * Una fila por línea de salida con orden, con la misma forma que el bulk del legacy.
-     * Estado: returned si no queda saldo; cancellation_requested si hay solicitud PENDING;
-     * si no, active. `quantity` sigue la misma regla que los eventos: lo que falta por devolver,
-     * y en un retorno total, la cantidad del último retorno (la última cantidad activa).
+- Una fila por línea de salida con orden, con la misma forma que el bulk del legacy.
+- Estado: returned si no queda saldo; cancellation_requested si hay solicitud PENDING;
+- si no, active. `quantity` sigue la misma regla que los eventos: lo que falta por devolver,
+- y en un retorno total, la cantidad del último retorno (la última cantidad activa).
      */
     async findForSync(fromCache?: string | null) {
         let from: Date | null = null;
@@ -31,6 +31,7 @@ export class SpareAssignmentsSyncService {
                        l.installation_price                     AS "installationPrice",
                        lot.code                                 AS "batchNumber",
                        l.billable_in_repair_orders              AS "billable",
+                       (mr.code <> 'TRASPASO_POST_ENTREGA')     AS "countsForOrder",
                        v.created_by_id                          AS "createdById",
                        v.created_at                             AS "createdAt",
                        COALESCE(r.returned, 0)::int             AS "returned",
@@ -45,6 +46,7 @@ export class SpareAssignmentsSyncService {
                        )                                        AS "updatedAt"
                   FROM stock_voucher_lines l
                   JOIN stock_vouchers v   ON v.id = l.voucher_id
+                  JOIN stock_movement_reasons mr ON mr.id = v.reason_id
                   JOIN products p         ON p.id = l.product_id
                   LEFT JOIN product_names pn ON pn.id = p.product_name_id
                   JOIN lots lot           ON lot.id = l.lot_id
@@ -79,6 +81,7 @@ export class SpareAssignmentsSyncService {
                     batchNumber: Number(r.batchNumber),
                     isBillableInRepairOrders: !!r.billable,
                 },
+                countsForOrder: r.countsForOrder,
                 status,
                 returnedAt: isReturned ? r.lastReturnAt : null,
                 createdById: r.createdById ?? null,
