@@ -50,21 +50,11 @@ export class InvoicesService {
         @InjectRepository(OrderInvoiceBatch)
         private readonly orderInvoiceBatchRepo: Repository<OrderInvoiceBatch>,
     ) { }
-
     private resolveOrigin(details: InvoiceDetailLine[]): string {
         return details.some((d) => d.origin === SPARE_ORIGIN.INVENTORY_CORE)
             ? SPARE_ORIGIN.INVENTORY_CORE
             : SPARE_ORIGIN.LEGACY;
     }
-
-    private async getOrderNumber(orderId: number, companyId: string): Promise<number | null> {
-        const order = await this.orderInvoiceRepo.manager.findOne(Order, {
-            where: { id: orderId, company_id: companyId },
-            select: { id: true, order_number: true },
-        });
-        return order?.order_number ?? null;
-    }
-
     async onModuleInit() {
         setTimeout(async () => {
             try {
@@ -116,8 +106,7 @@ export class InvoicesService {
 
         try {
             await this.broadcastService.publishInvoiceEmissionRequested({
-                order_id: orderId,                                               // 32, para redireccionar
-                order_number: await this.getOrderNumber(orderId, companyId),     // 12, para mostrar
+                order_id: orderId,
                 company_id: companyId,   // nuevo
                 branch_id: branchId,     // nuevo
                 details,
@@ -126,6 +115,8 @@ export class InvoicesService {
                 emisor: { establishment: branchId },
                 payment_method: paymentMethodId,
                 type_id: INVOICE_TYPE_ID,
+
+
             }, this.resolveOrigin(details));
         } catch (err: any) {
             console.error(`❌ Error publicando factura de orden ${orderId}:`, err.message);
@@ -350,7 +341,6 @@ export class InvoicesService {
         try {
             await this.broadcastService.publishInvoiceEmissionRequested({
                 order_id: saved.order_id,
-                order_number: await this.getOrderNumber(saved.order_id, saved.company_id),
                 company_id: saved.company_id,   // nuevo
                 branch_id: saved.branch_id,     // nuevo
                 details: saved.details,
@@ -362,6 +352,8 @@ export class InvoicesService {
                 payment_method: saved.payment_method_id,
                 type_id: saved.type_id,
                 is_resend: true, // permite al legacy distinguir retry de emisión original si necesita upsert
+
+
             }, this.resolveOrigin(saved.details));
         } catch (err: any) {
             console.error(`❌ Error republicando INVOICE_EMISSION_REQUESTED (reenvío) orden ${saved.order_id}:`, err.message);

@@ -34,7 +34,7 @@ export class SriDocumentsController {
   listInvoices(@Payload() d: any) {
     this.logger.debug('Payload recibido:', d);
     // o
-    // this.logger.log(JSON.stringify(d, null, 2));
+    this.logger.log(JSON.stringify(d, null, 2));
 
     return this.queryService.list(d.user.companyId, d.query ?? {});
   }
