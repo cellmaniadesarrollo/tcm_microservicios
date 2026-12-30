@@ -35,8 +35,31 @@ export class ReservationsService {
         await this.lock(em, companyId);
         for (const line of lines) {
             if (!Number.isInteger(line.quantity) || line.quantity <= 0) throw bad('Cantidad no válida');
-            const exists = await em.exists(ReservationRequest, { where: { orderLineId: line.orderLineId } });
-            if (!exists) await em.insert(ReservationRequest, { ...line, companyId, branchId });
+
+            const prev = await em.findOne(ReservationRequest, {
+                where: { orderLineId: line.orderLineId, companyId },
+            });
+
+            if (!prev) {
+                await em.insert(ReservationRequest, { ...line, companyId, branchId });
+                continue;
+            }
+
+            const changed =
+                prev.productId !== line.productId ||
+                prev.quantity !== line.quantity ||
+                prev.branchId !== branchId ||
+                (!!line.lotId && prev.lotId !== line.lotId);
+
+            // Si la solicitud anterior está cancelada o cambió, se reinicia
+            if (prev.status === ReservationStatus.CANCELLED ||
+                (prev.status === ReservationStatus.ACTIVE && changed)) {
+                await this.release(em, prev);
+                await em.update(ReservationRequest, { orderLineId: line.orderLineId }, {
+                    ...line, companyId, branchId, lotId: line.lotId ?? null,
+                    status: ReservationStatus.ACTIVE, reservedQuantity: 0,
+                });
+            }
         }
         await this.fulfil(em, companyId, branchId, lines.map((l) => l.productId));
 
@@ -46,7 +69,15 @@ export class ReservationsService {
                 where: { orderLineId: line.orderLineId, companyId },
             });
             if (req.status !== ReservationStatus.ACTIVE || req.lotId !== line.lotId || req.reservedQuantity < req.quantity) {
-                throw bad('El lote de este ingreso no tiene suficiente stock disponible para facturar');
+                console.log('[reserve] diagnóstico:', JSON.stringify({
+                    branchId, lotId: line.lotId, req,
+                    lote: await em.findOne(Lot, { where: { id: line.lotId } }),
+                    saldos: await em.find(StockBalance, { where: { lotId: line.lotId } }),
+                    otrasReservas: await em.find(ReservationRequest, {
+                        where: { companyId, productId: line.productId, status: ReservationStatus.ACTIVE },
+                    }),
+                }));
+                throw bad('El lote elegido no tiene suficiente stock disponible');
             }
         }
     }
@@ -70,14 +101,16 @@ export class ReservationsService {
                 select: { id: true, trackingMode: true },
             });
 
-            // Solo lotes que se puedan facturar, los más antiguos primero
+            // Con lote elegido se aparta aunque no sea facturable (se vende con recibo).
+            // Sin lote elegido, solo se toman los facturables, los más antiguos primero.
             const lots = await em.find(Lot, {
                 where: {
-                    companyId, productId: req.productId, billableInSales: true,
-                    ...(req.lotId ? { id: req.lotId } : {}),
+                    companyId, productId: req.productId,
+                    ...(req.lotId ? { id: req.lotId } : { billableInSales: true }),
                 },
                 order: { createdAt: 'ASC', code: 'ASC' },
             });
+
             if (!lots.length) continue;
 
             const balances = await em.find(StockBalance, {

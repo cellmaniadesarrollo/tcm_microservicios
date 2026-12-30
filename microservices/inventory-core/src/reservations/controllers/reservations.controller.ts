@@ -7,6 +7,7 @@ import { CreateReservationDto, UserCtx } from '../dto/reservation.dto';
 import { Lot } from '../../stock/entities/lot.entity';
 import { ReservationRequest, ReservationStatus, StockReservation } from '../entities/reservation.entity';
 import { ReservationsService } from '../services/reservations.service';
+import { loadDescriber } from '../helpers/line-description.helper';
 
 @Controller()
 export class ReservationsController {
@@ -18,12 +19,18 @@ export class ReservationsController {
 
     @MessagePattern({ cmd: 'reservation.create' })
     async create(@Payload() { dto, user }: { dto: CreateReservationDto; user: UserCtx }) {
-        // La mercadería ingresa a la Matriz, así que ahí se reserva
-        const branchId = await this.mainBranch.getMainBranchId(user.companyId);
-        await this.dataSource.transaction((em) =>
-            this.reservations.reserve(em, user.companyId, branchId,
-                dto.lines.map((l) => ({ ...l, orderId: dto.orderId }))));
-        return this.status({ orderId: dto.orderId, user });
+        console.log('[reservation.create] entrada:', JSON.stringify(dto));
+        try {
+            // La mercadería ingresa a la Matriz, así que ahí se reserva
+            const branchId = await this.mainBranch.getMainBranchId(user.companyId);
+            await this.dataSource.transaction((em) =>
+                this.reservations.reserve(em, user.companyId, branchId,
+                    dto.lines.map((l) => ({ ...l, orderId: dto.orderId }))));
+            return await this.status({ orderId: dto.orderId, user });
+        } catch (e) {
+            console.error('[reservation.create] ERROR:', e);
+            throw e;
+        }
     }
 
     @MessagePattern({ cmd: 'reservation.status' })
@@ -47,6 +54,18 @@ export class ReservationsController {
             : [];
         const lotById = new Map(lots.map((l) => [l.id, l]));
 
+        let describe: Awaited<ReturnType<typeof loadDescriber>> = () => null;
+        try {
+            describe = await loadDescriber(
+                this.dataSource,
+                user.companyId,
+                [...new Set(lines.map((l) => l.productId))],
+                rows.map((r) => r.unitId).filter((id): id is string => !!id),
+            );
+        } catch (e) {
+            console.error('[reservation.status] No se pudo armar la descripción:', e);
+        }
+
         return {
             orderId,
             complete: lines.length > 0 && lines.every((l) => l.reservedQuantity === l.quantity),
@@ -62,6 +81,7 @@ export class ReservationsController {
                         salePrice: lot.salePrice,
                         hasTax: lot.hasTax,
                         priceIncludesTax: lot.priceIncludesTax,
+                        description: describe(line.productId, r.unitId),
                     };
                 }),
             })),

@@ -196,7 +196,7 @@ export class ReceiptsService {
           companyId,
           ...(await creatorFields(m, userId)),
           branchId: dto.branchId,
-          orderId: null,
+          orderId: dto.orderId ?? null,     // ← trazabilidad del pedido
           kind: 'RECIBO',
           relatedReceiptId: null,
           series,
@@ -227,17 +227,24 @@ export class ReceiptsService {
           })),
         );
 
-        // Descontar stock en inventory-core. Si no alcanza, lanza y se revierte el recibo completo.
-        const stockLines = this.stock.buildLines(lines);
-        if (stockLines.length) {
-          try {
-            await this.stock.outbound({
-              companyId, userId, branchId: dto.branchId,
-              refType: 'RECIBO', documentId: receipt.id, lines: stockLines,
-            });
-          } catch (e: any) {
-            throw new BadRequestException(this.stock.errorMessage(e));
+        // Descontar stock SOLO si no viene de un pedido (skipStock).
+        // Cuando skipStock=true el stock se consume con consumeReservation del pedido.
+        if (!dto.skipStock) {
+          const stockLines = this.stock.buildLines(lines);
+          if (stockLines.length) {
+            try {
+              await this.stock.outbound({
+                companyId, userId, branchId: dto.branchId,
+                refType: 'RECIBO', documentId: receipt.id, lines: stockLines,
+              });
+            } catch (e: any) {
+              throw new BadRequestException(this.stock.errorMessage(e));
+            }
+            await m.update(Receipt, { id: receipt.id }, { stockState: 'ISSUED' });
+            receipt.stockState = 'ISSUED';
           }
+        } else {
+          // Viene de pedido → marcamos como emitido sin tocar inventario
           await m.update(Receipt, { id: receipt.id }, { stockState: 'ISSUED' });
           receipt.stockState = 'ISSUED';
         }

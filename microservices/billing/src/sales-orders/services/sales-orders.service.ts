@@ -9,11 +9,12 @@ import {
 import { AwsS3Service } from '../../aws-s3/aws-s3.service';
 import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
 import { LotReplica } from '../../lots-replica/entities/lot-replica.entity';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
 
 export interface UserCtx { userId: string; companyId: string }
 export interface OrderLineInput {
     brandId?: number; brandName?: string; modelId?: number; modelName?: string;
-    productId?: string; description: string; quantity: number; unitPrice: number;
+    productId?: string; partType?: string; description: string; quantity: number; unitPrice: number;
 }
 export interface CreateOrderInput {
     clientRequestId: string; customerId: string; customerName: string; notes?: string;
@@ -38,6 +39,7 @@ export class SalesOrdersService {
         private readonly ds: DataSource,
         private readonly stock: StockClientService,
         private readonly s3: AwsS3Service,
+        private readonly kafka: KafkaProducerService,
     ) { }
 
     async create(dto: CreateOrderInput, user: UserCtx) {
@@ -63,7 +65,39 @@ export class SalesOrdersService {
             return order.id;
         });
 
-        return this.findOne(id, user);
+        // findOne reserva el stock; lo que no se pudo reservar se pide como repuesto
+        const order = await this.findOne(id, user);
+        this.requestMissingParts(order, user);
+        return order;
+    }
+
+    /** Si se repite, órdenes no duplica: hay una sola solicitud por línea. */
+    private requestMissingParts(order: Awaited<ReturnType<SalesOrdersService['findOne']>>, user: UserCtx) {
+        if (order.status !== SalesOrderStatus.OPEN) return;
+
+        const lines = order.lines
+            // Sin conexión con inventario no se sabe qué falta de los productos identificados
+            .filter((l) => !l.productId || order.reservationAvailable)
+            .map((l) => ({
+                lineId: l.id,
+                quantity: l.quantity - l.reservedQuantity,
+                description: l.description,
+                brandName: l.brandName,
+                modelName: l.modelName,
+                partType: l.partType,
+                unitPrice: Number(l.unitPrice),
+            }))
+            .filter((l) => l.quantity > 0);
+        if (!lines.length) return;
+
+        // Sin await: el pedido no espera a Kafka (emit nunca lanza)
+        void this.kafka.emit('sales-order.parts-requested', 'SALES_ORDER_PARTS_REQUESTED', {
+            salesOrderNumber: order.number,
+            customerName: order.customerName,
+            companyId: user.companyId,
+            userId: user.userId,
+            lines,
+        }, order.id);
     }
 
     async list(user: UserCtx) {
@@ -150,6 +184,7 @@ export class SalesOrdersService {
             ...order,
             stage,
             priceConfirmed,
+            reservationAvailable,
             estimatedTotal: money(lines.reduce((s, l) => s + cents(l.unitPrice) * l.quantity, 0)),
             paidTotal: money(paidC),
             balance: money(balanceC),
@@ -335,6 +370,7 @@ export class SalesOrdersService {
             brandId: l.brandId ?? null, brandName: l.brandName?.trim() || null,
             modelId: l.modelId ?? null, modelName: l.modelName?.trim() || null,
             productId: l.productId ?? null, description: l.description.trim(),
+            partType: l.partType?.trim() || null,
             quantity: l.quantity, unitPrice: money(cents(l.unitPrice)),
         };
     }

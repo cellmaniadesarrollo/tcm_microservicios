@@ -33,6 +33,7 @@ export class SalesOrderLine {
     /** null = todavía no existe en el catálogo (POR IDENTIFICAR). */
     @Column({ name: 'product_id', type: 'uuid', nullable: true }) productId!: string | null;
     @Column({ length: 300 }) description!: string;
+    @Column({ name: 'part_type', type: 'varchar', length: 100, nullable: true }) partType!: string | null;
     @Column({ type: 'int' }) quantity!: number;
     @Column({ name: 'unit_price', type: 'numeric', precision: 12, scale: 2 }) unitPrice!: string;
     /** Total real de la línea, IVA incluido. null = todavía sin precio real. */

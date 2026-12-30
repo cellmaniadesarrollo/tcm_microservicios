@@ -7,6 +7,7 @@ import { SalesOrdersController } from './controllers/sales-orders.controller';
 import { SalesOrder, SalesOrderLine, SalesOrderPayment } from './entities/sales-order.entity';
 import { SalesOrdersService } from './services/sales-orders.service';
 import { SalesOrderInvoiceService } from './services/sales-order-invoice.service';
+import { ReceiptsModule } from '../receipts/receipts.module';
 
 @Module({
     imports: [
@@ -14,6 +15,7 @@ import { SalesOrderInvoiceService } from './services/sales-order-invoice.service
         DocumentsModule,
         AwsS3Module,
         SriDocumentsModule,
+        ReceiptsModule
     ],
     controllers: [SalesOrdersController],
     providers: [SalesOrdersService, SalesOrderInvoiceService],

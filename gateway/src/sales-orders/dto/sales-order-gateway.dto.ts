@@ -12,6 +12,7 @@ export class OrderLineDto {
     @IsOptional() @IsString() @MaxLength(100) brandName?: string;
     @IsOptional() @IsInt() modelId?: number;
     @IsOptional() @IsString() @MaxLength(150) modelName?: string;
+    @IsOptional() @IsString() @MaxLength(100) partType?: string;
     @IsOptional() @IsUUID() productId?: string;
     @IsString() @IsNotEmpty() @MaxLength(300) description!: string;
     @IsInt() @Min(1) quantity!: number;

@@ -9,6 +9,7 @@ import { SriDocumentsService } from '../../sri-documents/services/sri-documents.
 import { VatRatesService } from '../../sri-documents/services/vat-rates.service';
 import { SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus } from '../entities/sales-order.entity';
 import { SalesOrdersService, UserCtx } from './sales-orders.service';
+import { ReceiptsService } from '../../receipts/services/receipts.service';
 
 export interface InvoiceOrderInput {
     branchId: string;
@@ -37,10 +38,10 @@ export class SalesOrderInvoiceService {
         private readonly documents: SriDocumentsService,
         private readonly vatRates: VatRatesService,
         private readonly stock: StockClientService,
+        private readonly receipts: ReceiptsService,
     ) { }
 
     async invoice(orderId: string, dto: InvoiceOrderInput, user: UserCtx) {
-        // findOne valida que el pedido sea de la empresa y fija los precios reales
         const order = await this.orders.findOne(orderId, user);
         if (order.status === SalesOrderStatus.INVOICED) return order;
         if (order.stage !== 'LISTO_PARA_FACTURAR') {
@@ -48,11 +49,52 @@ export class SalesOrderInvoiceService {
         }
 
         try {
-            const invoice = await this.build(order, dto, user);
-            await this.documents.createInvoice(user.companyId, user.userId, invoice, {
-                link: { source: DocumentLinkSource.SALES_ORDER, sourceId: orderId },
-                // En vez de la salida normal de stock, se consume la reserva del pedido
-                stockOut: (em) => this.close(em, orderId, order.total, user),
+            const reservation: any = await this.stock.reservationStatus(orderId, user);
+            if (reservation.lines.some((r: any) => r.branchId !== dto.branchId)) {
+                throw bad('Factura desde la Matriz: ahí está reservada la mercadería');
+            }
+
+            const orderLines = await this.ds.manager.find(SalesOrderLine, {
+                where: { orderId, replacedAt: IsNull() },
+            });
+
+            // Separa líneas según billableInSales de sus lotes
+            const billableLines: SalesOrderLine[] = [];
+            const nonBillableLines: SalesOrderLine[] = [];
+
+            for (const line of orderLines) {
+                const lots: any[] = reservation.lines.find((r: any) => r.orderLineId === line.id)?.lots ?? [];
+                const reserved = lots.reduce((s: number, l: any) => s + l.quantity, 0);
+                if (line.finalTotal === null || reserved !== line.quantity) {
+                    throw bad(`"${line.description}" no tiene completa la mercadería reservada`);
+                }
+                const allBillable = lots.every((l: any) => l.billableInSales === true);
+                const noneBillable = lots.every((l: any) => l.billableInSales !== true);
+                if (!allBillable && !noneBillable) {
+                    throw bad(`"${line.description}" mezcla lotes facturables y no facturables en la misma línea`);
+                }
+                if (allBillable) billableLines.push(line);
+                else nonBillableLines.push(line);
+            }
+
+            // 1) Factura (solo lotes facturables)
+            if (billableLines.length) {
+                const invoiceDto = await this.buildFromLines(order, billableLines, reservation, dto, user);
+                await this.documents.createInvoice(user.companyId, user.userId, invoiceDto, {
+                    link: { source: DocumentLinkSource.SALES_ORDER, sourceId: orderId },
+                    // stockOut se hace al final (una sola vez)
+                    stockOut: async () => { /* se consume después */ },
+                });
+            }
+
+            // 2) Recibo (solo lotes no facturables)
+            if (nonBillableLines.length) {
+                await this.createReceiptFromOrder(order, nonBillableLines, reservation, dto, user);
+            }
+
+            // 3) Cerrar pedido + consumir reserva UNA sola vez
+            await this.ds.transaction(async (em) => {
+                await this.close(em, orderId, order.total, user);
             });
         } catch (e: any) {
             if (e instanceof HttpException) throw new RpcException(e);
@@ -85,39 +127,31 @@ export class SalesOrderInvoiceService {
         }
     }
 
-    private async build(order: { id: string; total: string }, dto: InvoiceOrderInput, user: UserCtx): Promise<CreateInvoiceDto> {
+    private async buildFromLines(
+        order: { id: string; total: string },
+        orderLines: SalesOrderLine[],
+        reservation: any,
+        dto: InvoiceOrderInput,
+        user: UserCtx,
+    ): Promise<CreateInvoiceDto> {
         const rates = await this.vatRates.load([STD_VAT, ZERO_VAT]);
         const std = rates.get(STD_VAT);
         if (!std) throw bad(`La tarifa de IVA ${STD_VAT} no existe o está inactiva`);
 
-        const orderLines = await this.ds.manager.find(SalesOrderLine, {
-            where: { orderId: order.id, replacedAt: IsNull() },
-        });
-        const reservation: any = await this.stock.reservationStatus(order.id, user);
-
-        // La factura debe salir de la sucursal de la reserva: si el SRI la rechaza, el stock vuelve ahí
-        if (reservation.lines.some((r: any) => r.branchId !== dto.branchId)) {
-            throw bad('Factura desde la Matriz: ahí está reservada la mercadería');
-        }
-
         const lines: InvoiceLineDto[] = [];
         for (const line of orderLines) {
             const lots: any[] = reservation.lines.find((r: any) => r.orderLineId === line.id)?.lots ?? [];
-            const reserved = lots.reduce((s, l) => s + l.quantity, 0);
-            if (line.finalTotal === null || reserved !== line.quantity) {
-                throw bad(`"${line.description}" no tiene completa la mercadería reservada`);
-            }
+            // Ya validamos arriba que todos son facturables y que la cantidad está completa
 
-            // El total cobrado de la línea se reparte entre sus lotes según el precio de cada uno
-            const weights = lots.map((l) => {
+            const weights = lots.map((l: any) => {
                 const c = cents(l.salePrice);
                 const unit = l.hasTax && !l.priceIncludesTax ? Math.round(c * (100 + IVA) / 100) : c;
                 return unit * l.quantity;
             });
-            const weightSum = weights.reduce((s, w) => s + w, 0);
-            let left = cents(line.finalTotal);
+            const weightSum = weights.reduce((s: number, w: number) => s + w, 0);
+            let left = cents(line.finalTotal!);
 
-            lots.forEach((lot, i) => {
+            lots.forEach((lot: any, i: number) => {
                 const share = i === lots.length - 1 || !weightSum
                     ? left
                     : Math.round(cents(line.finalTotal!) * weights[i] / weightSum);
@@ -125,7 +159,7 @@ export class SalesOrderInvoiceService {
                 const unitWithTax = share / 100 / lot.quantity;
                 lines.push({
                     mainCode: line.productSku || String(lot.code),
-                    description: line.productName || line.description,
+                    description: lot.description || line.productName || line.description,
                     quantity: lot.quantity,
                     unitPrice: lot.hasTax
                         ? priceWithoutVat(unitWithTax, std.percentage)
@@ -145,7 +179,7 @@ export class SalesOrderInvoiceService {
 
         return {
             ...dto,
-            clientRequestId: `SALES-ORDER-${order.id}`, // impide facturar dos veces
+            clientRequestId: `SALES-ORDER-${order.id}-INV`,
             issueDate: todayGuayaquil(),
             lines,
             payments: await this.payments(order.id, cents(totals.total), lines.length),
@@ -166,5 +200,82 @@ export class SalesOrderInvoiceService {
         byMethod.set(largest, byMethod.get(largest)! + diff);
 
         return [...byMethod].map(([methodCode, c]) => ({ methodCode, amount: c / 100 }));
+    }
+
+    private async createReceiptFromOrder(
+        order: { id: string; total: string },
+        orderLines: SalesOrderLine[],
+        reservation: any,
+        dto: InvoiceOrderInput,
+        user: UserCtx,
+    ) {
+        const receiptLines = orderLines.flatMap((line) => {
+            const lots: any[] = reservation.lines.find((r: any) => r.orderLineId === line.id)?.lots ?? [];
+            if (!lots.length) {
+                // fallback por si no hay desglose de lotes
+                const unitPrice = Number(line.finalTotal) / line.quantity;
+                return [{
+                    productId: line.productId ?? undefined,
+                    lotId: undefined,
+                    unitId: undefined,
+                    mainCode: line.productSku || '',
+                    description: line.description,
+                    quantity: line.quantity,
+                    unitPrice,
+                }];
+            }
+
+            // Reparte el total de la línea entre los lotes según el precio de cada uno
+            const weights = lots.map((l: any) => {
+                const c = cents(l.salePrice);
+                const unit = l.hasTax && !l.priceIncludesTax
+                    ? Math.round(c * (100 + IVA) / 100)
+                    : c;
+                return unit * l.quantity;
+            });
+            const weightSum = weights.reduce((s: number, w: number) => s + w, 0);
+            let left = cents(line.finalTotal!);
+
+            return lots.map((lot: any, i: number) => {
+                const share = i === lots.length - 1 || !weightSum
+                    ? left
+                    : Math.round(cents(line.finalTotal!) * weights[i] / weightSum);
+                left -= share;
+                const unitPrice = share / 100 / lot.quantity;
+
+                return {
+                    productId: line.productId ?? undefined,
+                    lotId: lot.lotId,
+                    unitId: lot.unitId ?? undefined,
+                    mainCode: line.productSku || String(lot.code ?? ''),
+                    description: lot.description || line.productName || line.description,
+                    quantity: lot.quantity,
+                    unitPrice,
+                };
+            });
+        });
+
+        const total = receiptLines.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+
+        // paymentMethod: tomamos el primer abono no anulado (el recibo solo admite un método)
+        const payments = await this.ds.manager.find(SalesOrderPayment, {
+            where: { orderId: order.id, voidedAt: IsNull() },
+            order: { paidAt: 'ASC' },
+        });
+        const paymentMethod = payments[0]?.method ?? '01'; // 01 = efectivo por defecto
+
+        await this.receipts.createReceipt(user.companyId, user.userId, {
+            branchId: dto.branchId,
+            issueDate: todayGuayaquil(),
+            buyerIdNumber: dto.buyerIdNumber,
+            buyerName: dto.buyerName,
+            paymentMethod,
+            total,
+            clientRequestId: `SALES-ORDER-${order.id}-REC`,
+            autoPrint: false,
+            skipStock: true,          // ← no descuenta stock otra vez
+            orderId: order.id,        // ← trazabilidad
+            lines: receiptLines,
+        });
     }
 }
