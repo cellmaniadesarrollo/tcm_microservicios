@@ -2568,4 +2568,82 @@ export class ReceiptsService {
         }
         return out;
     }
+
+
+    async listBySupplier(supplierId: string, query: { page?: number; limit?: number }, companyId: string) {
+        if (!UUID_RE.test(String(supplierId))) throw bad('El proveedor no es válido');
+
+        const page = Math.max(Math.trunc(Number(query.page)) || 1, 1);
+        const limit = Math.min(Math.max(Math.trunc(Number(query.limit)) || 10, 1), MAX_PAGE_SIZE);
+
+        // El proveedor debe existir y ser de la empresa
+        const exists = await this.dataSource.getRepository(Supplier).countBy({ id: supplierId, companyId });
+        if (!exists) throw new RpcException(new NotFoundException('Proveedor no encontrado'));
+
+        const qb = this.dataSource
+            .createQueryBuilder(Receipt, 'r')
+            .innerJoin('r.documentType', 'dt')
+            .where('r.companyId = :companyId', { companyId })
+            .andWhere('r.supplierId = :supplierId', { supplierId });
+
+        const total = await qb.getCount();
+
+        const rows = await qb
+            .select('r.id', 'id')
+            .addSelect('r.code', 'code')
+            .addSelect('r.status', 'status')
+            .addSelect('r.issueDate', 'issueDate')
+            .addSelect('r.documentNumber', 'documentNumber')
+            .addSelect('r.total', 'total')
+            .addSelect('r.paymentStatus', 'paymentStatus')
+            .addSelect('r.paidTotal', 'paidTotal')
+            .addSelect('r.createdById', 'createdById')
+            .addSelect('dt.id', 'documentTypeId')
+            .addSelect('dt.code', 'documentTypeCode')
+            .addSelect('dt.name', 'documentTypeName')
+            .orderBy('r.issueDate', 'DESC')
+            .addOrderBy('r.code', 'DESC')
+            .offset((page - 1) * limit)
+            .limit(limit)
+            .getRawMany();
+
+        const receiptIds = rows.map((r) => r.id as string);
+        const [linesByReceipt, documentByReceipt, usersById] = await Promise.all([
+            this.loadListLines(receiptIds),
+            this.loadListDocuments(receiptIds),
+            this.loadUsers(rows.map((r) => r.createdById), companyId),
+        ]);
+
+        const lots: { receiptId: string; lineNo: number; lotCode: number }[] = receiptIds.length
+            ? await this.dataSource.query(
+                `SELECT rl.receipt_id AS "receiptId", rl.line_no AS "lineNo", l.code AS "lotCode"
+                 FROM receipt_lines rl JOIN lots l ON l.id = rl.lot_id
+                 WHERE rl.receipt_id = ANY($1::uuid[])`,
+                [receiptIds],
+            )
+            : [];
+        const lotByLine = new Map(lots.map((x) => [`${x.receiptId}:${x.lineNo}`, x.lotCode]));
+
+        return {
+            items: rows.map((r) => ({
+                id: r.id,
+                code: Number(r.code),
+                status: r.status,
+                issueDate: r.issueDate,
+                documentNumber: r.documentNumber ?? null,
+                documentType: { id: r.documentTypeId, code: r.documentTypeCode, name: r.documentTypeName },
+                total: r.total,
+                paymentStatus: r.paymentStatus,
+                paidTotal: r.paidTotal,
+                balance: fromCents(toCents(r.total) - toCents(r.paidTotal)),
+                documents: documentByReceipt.get(r.id) ?? [],
+                products: (linesByReceipt.get(r.id) ?? []).map((p) => ({
+                    ...p,
+                    lotCode: lotByLine.get(`${r.id}:${p.lineNo}`) ?? null,
+                })),
+                createdBy: usersById.get(r.createdById) ?? null,
+            })),
+            meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+        };
+    }
 }
