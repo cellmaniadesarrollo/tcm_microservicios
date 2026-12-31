@@ -172,4 +172,18 @@ export class ReceiptsController {
     return this.run('remove_receipt_line_photo', () =>
       this.receiptsService.removeLinePhoto(d.receiptId, d.lineId, d.attachmentId, d.user.companyId, d.user.userId));
   }
+  @MessagePattern({ cmd: 'list_supplier_receipts' })
+  async listBySupplier(@Payload() data: any) {
+    if (!data?.id || !data?.user?.companyId || !data?.user?.userId) {
+      throw new RpcException(new BadRequestException('Payload incompleto: falta id, user.companyId o user.userId'));
+    }
+    try {
+      return await this.receiptsService.listBySupplier(data.id, data.query ?? {}, data.user.companyId);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      if (error instanceof HttpException) throw new RpcException(error);
+      this.logger.error('Error en list_supplier_receipts', error?.stack ?? error);
+      throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
+    }
+  }
 }

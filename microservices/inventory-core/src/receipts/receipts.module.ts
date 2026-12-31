@@ -35,5 +35,6 @@ import { ReservationsModule } from '../reservations/reservations.module';
   ],
   controllers: [ReceiptsController],
   providers: [ReceiptsService, ReceiptInstallationPriceService, ReceiptShopifyService],
+  exports: [ReceiptsService],
 })
 export class ReceiptsModule { }
