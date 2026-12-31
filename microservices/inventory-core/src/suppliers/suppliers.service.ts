@@ -486,4 +486,16 @@ export class SuppliersService {
             oldestIssueDate: x.oldestIssueDate as string,
         }));
     }
+    async countPending(companyId: string) {
+        const row = await this.dataSource
+            .createQueryBuilder(Receipt, 'r')
+            .select('COUNT(*)', 'receipts')
+            .addSelect('COUNT(DISTINCT r.supplierId)', 'suppliers')
+            .where('r.companyId = :companyId', { companyId })
+            .andWhere('r.status <> :voided', { voided: ReceiptStatus.VOIDED })
+            .andWhere('r.total > r.paidTotal')
+            .getRawOne<{ receipts: string; suppliers: string }>();
+
+        return { receipts: Number(row?.receipts ?? 0), suppliers: Number(row?.suppliers ?? 0) };
+    }
 }

@@ -75,5 +75,8 @@ export class SuppliersController {
     ) {
         return this.suppliersService.listReceipts(id, query, this.ctx(user));
     }
-
+    @Get('payments/pending-count')
+    async countPending(@User() user: any) {
+        return this.suppliersService.countPending(this.ctx(user));
+    }
 }
