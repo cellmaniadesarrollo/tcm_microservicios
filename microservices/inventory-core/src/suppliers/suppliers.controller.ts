@@ -165,4 +165,18 @@ export class SuppliersController {
       throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
     }
   }
+  @MessagePattern({ cmd: 'count_supplier_pending_payments' })
+  async countPending(@Payload() data: any) {
+    if (!data?.user?.companyId || !data?.user?.userId) {
+      throw new RpcException(new BadRequestException('Payload incompleto: falta user.companyId o user.userId'));
+    }
+    try {
+      return await this.suppliersService.countPending(data.user.companyId);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      if (error instanceof HttpException) throw new RpcException(error);
+      this.logger.error('Error en count_supplier_pending_payments', error?.stack ?? error);
+      throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
+    }
+  }
 }
