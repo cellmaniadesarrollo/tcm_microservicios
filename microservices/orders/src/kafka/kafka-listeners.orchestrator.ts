@@ -9,6 +9,7 @@ import { ReportingHubEventsListener } from '../reporting-hub/reporting-hub-event
 import { InvoicesEventsListener } from '../invoices/invoices-events.listener';
 import { CatalogsEventsListener } from '../catalogs/catalogs-events.listener';
 import { DeviceIntakesEventsListener } from '../device-intakes/listeners/device-intakes-events.listener';
+import { SalesOrderRequestsListener } from '../sales-order-requests/sales-order-requests.listener';
 
 @Injectable()
 export class KafkaListenersOrchestrator implements OnModuleInit {
@@ -22,6 +23,7 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
         private readonly invoicesListener: InvoicesEventsListener,
         private readonly catalogsListener: CatalogsEventsListener,
         private readonly deviceIntakesListener: DeviceIntakesEventsListener,
+        private readonly salesOrderRequestsListener: SalesOrderRequestsListener,
     ) { }
 
     async onModuleInit() {
@@ -49,6 +51,10 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
 
         try { this.deviceIntakesListener.registerHandlers(); }
         catch (e) { console.error('❌ DeviceIntakes handler error:', e); }
+
+        try { this.salesOrderRequestsListener.registerHandlers(); }
+        catch (e) { console.error('❌ SalesOrderRequests handler error:', e); }
+
         await this.kafkaConsumer.start();
     }
 }

@@ -1,35 +1,57 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { StockClientService } from '../../documents/services/stock-client.service';
 import { creatorFields } from '../../users-employees-events/helpers/creator.helper';
 import {
-    OrderPaymentMethod, SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus,
+    SalesOrder, SalesOrderLine, SalesOrderPayment, SalesOrderStatus,
 } from '../entities/sales-order.entity';
+import { AwsS3Service } from '../../aws-s3/aws-s3.service';
+import { ProductReplica } from '../../products-replica/entities/product-replica.entity';
+import { LotReplica } from '../../lots-replica/entities/lot-replica.entity';
+import { KafkaProducerService } from '../../kafka/kafka.producer';
+import { randomUUID } from 'crypto';
+import { ReceiptsService } from '../../receipts/services/receipts.service';
 
 export interface UserCtx { userId: string; companyId: string }
 export interface OrderLineInput {
     brandId?: number; brandName?: string; modelId?: number; modelName?: string;
-    productId?: string; description: string; quantity: number; unitPrice: number;
+    productId?: string; partType?: string; description: string; quantity: number; unitPrice: number;
 }
 export interface CreateOrderInput {
-    clientRequestId: string; customerId: number; customerName: string; notes?: string;
+    clientRequestId: string; customerId: string; customerName: string; notes?: string;
     lines: OrderLineInput[];
 }
 export interface PaymentInput {
-    clientRequestId: string; amount: number; method: OrderPaymentMethod; reference?: string;
+    clientRequestId: string; amount: number; method: string; reference?: string;
 }
+export interface ProofFile { buffer: string; originalname: string; mimetype: string }
+
+export interface PrintOrderInput {
+    type: 'PEDIDO' | 'ABONO'; paymentId?: string; copy?: boolean;
+}
+const PAYMENT_NAMES: Record<string, string> = {
+    '01': 'EFECTIVO', '15': 'COMPENSACION', '16': 'T. DEBITO', '17': 'DINERO ELECT.',
+    '18': 'T. PREPAGO', '19': 'T. CREDITO', '20': 'TRANSFERENCIA', '21': 'ENDOSO',
+};
 
 const bad = (m: string) => new RpcException(new BadRequestException(m));
 const cents = (v: number | string) => Math.round(Number(v) * 100);
 const money = (c: number) => (c / 100).toFixed(2);
 const IVA = Number(process.env.IVA_RATE ?? 15);
+const SRI_PAYMENT_CODES = ['01', '15', '16', '17', '18', '19', '20', '21'];
 
 @Injectable()
 export class SalesOrdersService {
     private readonly logger = new Logger(SalesOrdersService.name);
 
-    constructor(private readonly ds: DataSource, private readonly stock: StockClientService) { }
+    constructor(
+        private readonly ds: DataSource,
+        private readonly stock: StockClientService,
+        private readonly s3: AwsS3Service,
+        private readonly kafka: KafkaProducerService,
+        private readonly receipts: ReceiptsService,
+    ) { }
 
     async create(dto: CreateOrderInput, user: UserCtx) {
         const { companyId, userId } = user;
@@ -54,14 +76,73 @@ export class SalesOrdersService {
             return order.id;
         });
 
-        return this.findOne(id, user);
+        // findOne reserva el stock; lo que no se pudo reservar se pide como repuesto
+        const order = await this.findOne(id, user);
+        this.requestMissingParts(order, user);
+        return order;
+    }
+
+    /** Si se repite, órdenes no duplica: hay una sola solicitud por línea. */
+    private requestMissingParts(order: Awaited<ReturnType<SalesOrdersService['findOne']>>, user: UserCtx) {
+        if (order.status !== SalesOrderStatus.OPEN) return;
+
+        const lines = order.lines
+            // Sin conexión con inventario no se sabe qué falta de los productos identificados
+            .filter((l) => !l.productId || order.reservationAvailable)
+            .map((l) => ({
+                lineId: l.id,
+                quantity: l.quantity - l.reservedQuantity,
+                description: l.description,
+                brandName: l.brandName,
+                modelName: l.modelName,
+                partType: l.partType,
+                unitPrice: Number(l.unitPrice),
+            }))
+            .filter((l) => l.quantity > 0);
+        if (!lines.length) return;
+
+        // Sin await: el pedido no espera a Kafka (emit nunca lanza)
+        void this.kafka.emit('sales-order.parts-requested', 'SALES_ORDER_PARTS_REQUESTED', {
+            salesOrderNumber: order.number,
+            customerName: order.customerName,
+            companyId: user.companyId,
+            userId: user.userId,
+            lines,
+        }, order.id);
     }
 
     async list(user: UserCtx) {
-        const items = await this.ds.getRepository(SalesOrder).find({
+        const orders = await this.ds.getRepository(SalesOrder).find({
             where: { companyId: user.companyId }, order: { number: 'DESC' }, take: 100,
         });
-        return { items };
+        if (!orders.length) return { items: [] };
+
+        const orderId = In(orders.map((o) => o.id));
+        const lines = await this.ds.manager.find(SalesOrderLine, { where: { orderId, replacedAt: IsNull() } });
+        const payments = await this.ds.manager.find(SalesOrderPayment, { where: { orderId } });
+        const info = await this.productInfo(lines, user.companyId);
+
+        return {
+            items: orders.map((o) => {
+                const own = lines.filter((l) => l.orderId === o.id);
+                const paidC = this.sumPaid(payments.filter((p) => p.orderId === o.id));
+                return {
+                    ...o,
+                    description: own.map((l) => `${l.quantity} x ${l.description}`).join(', '),
+                    products: own.filter((l) => l.productId).map((l) => ({
+                        sku: info.get(l.productId!)?.sku ?? l.productSku,
+                        name: info.get(l.productId!)?.name ?? l.productName,
+                        lot: l.lotCodes,
+                    })),
+                    paidTotal: money(paidC),
+                    balance: money(cents(o.total) - paidC),
+                    pendingLines: o.status === SalesOrderStatus.OPEN
+                        ? own.filter((l) => !l.productId)
+                            .map((l) => ({ lineId: l.id, description: l.description, quantity: l.quantity }))
+                        : [],
+                };
+            }),
+        };
     }
 
     /** Detalle, pagos y estado. Reintenta la reserva y fija el precio real. */
@@ -84,6 +165,7 @@ export class SalesOrdersService {
                 }
                 for (const r of res.lines) reserved.set(r.orderLineId, r.reservedQuantity);
                 await this.syncPrices(id, user.companyId, res.lines);
+                await this.saveLots(res.lines, user.companyId);
                 order = await this.mustFind(em, id, user.companyId);
                 all = await em.find(SalesOrderLine, { where: { orderId: id } });
             } catch (e: any) {
@@ -97,6 +179,7 @@ export class SalesOrdersService {
         const paidC = this.sumPaid(payments);
         const balanceC = cents(order.total) - paidC;
         const priceConfirmed = lines.every((l) => l.finalTotal !== null);
+        const info = await this.productInfo(lines, user.companyId);
 
         let stage: string = order.status;
         if (order.status === SalesOrderStatus.OPEN) {
@@ -112,45 +195,70 @@ export class SalesOrdersService {
             ...order,
             stage,
             priceConfirmed,
+            reservationAvailable,
             estimatedTotal: money(lines.reduce((s, l) => s + cents(l.unitPrice) * l.quantity, 0)),
             paidTotal: money(paidC),
             balance: money(balanceC),
-            lines: lines.map((l) => ({ ...l, reservedQuantity: reserved.get(l.id) ?? 0 })),
+            lines: lines.map((l) => ({
+                ...l,
+                productSku: info.get(l.productId ?? '')?.sku ?? l.productSku,
+                productName: info.get(l.productId ?? '')?.name ?? l.productName,
+                reservedQuantity: reserved.get(l.id) ?? 0,
+            })),
             replacedLines: all.filter((l) => l.replacedAt),
-            payments,
+            payments: await Promise.all(payments.map(async ({ proofKey, ...p }) => ({
+                ...p,
+                proofUrl: proofKey ? await this.s3.getPresignedUrl(proofKey) : null,
+            }))),
         };
     }
 
-    async addPayment(orderId: string, dto: PaymentInput, user: UserCtx) {
+    async addPayment(orderId: string, dto: PaymentInput, user: UserCtx, file?: ProofFile) {
         const amountC = cents(dto.amount);
         if (!(amountC > 0)) throw bad('El monto debe ser mayor a 0');
         if (!dto.clientRequestId) throw bad('Falta el identificador de la solicitud');
-        if (!Object.values(OrderPaymentMethod).includes(dto.method)) throw bad('Forma de pago no válida');
+        if (!SRI_PAYMENT_CODES.includes(dto.method)) throw bad('Forma de pago no válida');
+        if (dto.method === '20' && !dto.reference?.trim()) throw bad('Ingresa el número de transferencia o referencia');
 
-        await this.findOne(orderId, user); // cobra contra el precio actualizado
+        await this.findOne(orderId, user);
 
-        await this.ds.transaction(async (em) => {
-            const order = await this.mustFind(em, orderId, user.companyId, true);
-            const repeated = await em.findOne(SalesOrderPayment, {
-                where: { companyId: user.companyId, clientRequestId: dto.clientRequestId },
+        let proofKey: string | null = null;
+        try {
+            await this.ds.transaction(async (em) => {
+                const order = await this.mustFind(em, orderId, user.companyId, true);
+                const repeated = await em.findOne(SalesOrderPayment, {
+                    where: { companyId: user.companyId, clientRequestId: dto.clientRequestId },
+                });
+                if (repeated) {
+                    if (repeated.orderId !== orderId || cents(repeated.amount) !== amountC) throw bad('Solicitud repetida con otros datos');
+                    return;
+                }
+                if (order.status !== SalesOrderStatus.OPEN) throw bad('El pedido ya no admite pagos');
+
+                const balanceC = cents(order.total) - this.sumPaid(await em.find(SalesOrderPayment, { where: { orderId } }));
+                if (amountC > balanceC) throw bad(`El pago supera el saldo pendiente (${money(balanceC)})`);
+
+                if (file && dto.method === '20') {
+                    proofKey = await this.s3.uploadBuffer(
+                        Buffer.from(file.buffer, 'base64'),
+                        file.originalname.replace(/[^\w.-]/g, '_'),
+                        file.mimetype,
+                        `sales-orders/${user.companyId}/${orderId}/`,
+                    );
+                }
+
+                const { createdByName } = await creatorFields(em, user.userId);
+                await em.insert(SalesOrderPayment, {
+                    companyId: user.companyId, orderId, clientRequestId: dto.clientRequestId,
+                    amount: money(amountC), method: dto.method,
+                    reference: dto.reference?.trim() || null, proofKey,
+                    collectedById: user.userId, collectedByName: createdByName,
+                });
             });
-            if (repeated) {
-                if (repeated.orderId !== orderId || cents(repeated.amount) !== amountC) throw bad('Solicitud repetida con otros datos');
-                return;
-            }
-            if (order.status !== SalesOrderStatus.OPEN) throw bad('El pedido ya no admite pagos');
-
-            const balanceC = cents(order.total) - this.sumPaid(await em.find(SalesOrderPayment, { where: { orderId } }));
-            if (amountC > balanceC) throw bad(`El pago supera el saldo pendiente (${money(balanceC)})`);
-
-            const { createdByName } = await creatorFields(em, user.userId);
-            await em.insert(SalesOrderPayment, {
-                companyId: user.companyId, orderId, clientRequestId: dto.clientRequestId,
-                amount: money(amountC), method: dto.method,
-                reference: dto.reference?.trim() || null,
-                collectedById: user.userId, collectedByName: createdByName,
-            });
-        });
+        } catch (e) {
+            if (proofKey) await this.s3.deleteObject(proofKey);
+            throw e;
+        }
         return this.findOne(orderId, user);
     }
 
@@ -170,7 +278,8 @@ export class SalesOrdersService {
     }
 
     /** Enlaza una línea POR IDENTIFICAR con un producto real; luego se reserva. */
-    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx) {
+    async linkProduct(orderId: string, lineId: string, productId: string, user: UserCtx,
+        productSku?: string, productName?: string, lotId?: string) {
         if (!productId) throw bad('Elige el producto');
         await this.ds.transaction(async (em) => {
             const order = await this.mustFind(em, orderId, user.companyId, true);
@@ -178,7 +287,20 @@ export class SalesOrdersService {
             const line = await em.findOne(SalesOrderLine, { where: { id: lineId, orderId, replacedAt: IsNull() } });
             if (!line) throw bad('La línea no existe');
             if (line.productId) throw bad('La línea ya tiene un producto');
-            await em.update(SalesOrderLine, { id: lineId }, { productId });
+            const product = await em.findOne(ProductReplica, { where: { id: productId, companyId: user.companyId } });
+            await em.update(SalesOrderLine, { id: lineId }, {
+                productId,
+                productSku: product?.sku ?? productSku ?? null,
+                productName: product?.name ?? productName ?? null,
+            });
+            // Con lote elegido se reserva ya: si falla, la línea no queda vinculada
+            if (lotId) {
+                try {
+                    await this.stock.reserve(orderId, user, [{ orderLineId: lineId, productId, quantity: line.quantity, lotId }]);
+                } catch (e: any) {
+                    throw bad(this.stock.errorMessage(e));
+                }
+            }
         });
         return this.findOne(orderId, user);
     }
@@ -259,6 +381,7 @@ export class SalesOrdersService {
             brandId: l.brandId ?? null, brandName: l.brandName?.trim() || null,
             modelId: l.modelId ?? null, modelName: l.modelName?.trim() || null,
             productId: l.productId ?? null, description: l.description.trim(),
+            partType: l.partType?.trim() || null,
             quantity: l.quantity, unitPrice: money(cents(l.unitPrice)),
         };
     }
@@ -267,8 +390,31 @@ export class SalesOrdersService {
         return lines.reduce((s, l) => s + (l.finalTotal !== null ? cents(l.finalTotal) : cents(l.unitPrice) * l.quantity), 0);
     }
 
-    private sumPaid(payments: SalesOrderPayment[]) {
+    private sumPaid(payments: Pick<SalesOrderPayment, 'amount' | 'voidedAt'>[]) {
         return payments.filter((p) => !p.voidedAt).reduce((s, p) => s + cents(p.amount), 0);
+    }
+
+    private async productInfo(lines: SalesOrderLine[], companyId: string) {
+        const ids = lines.map((l) => l.productId).filter((id): id is string => !!id);
+        if (!ids.length) return new Map<string, ProductReplica>();
+        const products = await this.ds.manager.find(ProductReplica, { where: { id: In(ids), companyId } });
+        return new Map(products.map((p) => [p.id, p]));
+    }
+
+    private async saveLots(reservations: any[], companyId: string) {
+        for (const r of reservations) {
+            const lots: any[] = r.lots ?? [];
+            const ids = lots.map((l) => l.lotId ?? l.id).filter(Boolean);
+            const replicas = ids.length
+                ? await this.ds.manager.find(LotReplica, { where: { id: In(ids), companyId } })
+                : [];
+            const codes = lots
+                .map((l) => l.code ?? l.lotCode ?? replicas.find((x) => x.id === (l.lotId ?? l.id))?.code)
+                .filter((c) => c != null);
+            await this.ds.manager.update(SalesOrderLine, { id: r.orderLineId }, {
+                lotCodes: [...new Set(codes)].join(', ') || null,
+            });
+        }
     }
 
     private async mustFind(em: EntityManager, id: string, companyId: string, lock = false) {
@@ -278,5 +424,68 @@ export class SalesOrdersService {
         });
         if (!order) throw bad('El pedido no existe');
         return order;
+    }
+
+    async print(orderId: string, dto: PrintOrderInput, user: UserCtx, branchId?: string) {
+        if (!branchId) throw bad('Tu sesión no tiene sucursal asignada');
+        const establishment = await this.receipts.establishmentForBranch(user.companyId, branchId);
+        const order = await this.findOne(orderId, user);
+
+        const active = order.payments
+            .map((p, i) => ({ ...p, numero: i + 1 }))
+            .filter((p) => !p.voidedAt);
+        let payments = active;
+        let paidC = this.sumPaid(active);
+
+        if (dto.type === 'ABONO') {
+            const index = active.findIndex((p) => p.id === dto.paymentId);
+            if (index < 0) throw bad('El pago no existe o está anulado');
+            payments = [active[index]];
+            // Saldo tal como quedó con ese pago
+            paidC = this.sumPaid(active.slice(0, index + 1));
+        }
+
+        const printRequestId = randomUUID();
+        const ok = await this.kafka.emit(
+            'ms.billing.document.print',
+            'billing.document.print',
+            {
+                documentId: orderId,
+                companyId: user.companyId,
+                kind: 'PEDIDO',
+                number: order.number,
+                establishment,
+                printRequestId,
+                ticket: {
+                    tipo: dto.type,
+                    numero: order.number,
+                    cliente: order.customerName,
+                    fecha: order.createdAt,
+                    precio_confirmado: order.priceConfirmed,
+                    items: order.lines.map((l) => ({
+                        cantidad: l.quantity,
+                        descripcion: l.description,
+                        total: Number(l.finalTotal ?? Number(l.unitPrice) * l.quantity),
+                    })),
+                    total: Number(order.total),
+                    abonado: paidC / 100,
+                    saldo: (cents(order.total) - paidC) / 100,
+                    abonos: payments.map((p) => ({
+                        numero: p.numero,
+                        monto: Number(p.amount),
+                        forma: PAYMENT_NAMES[p.method] ?? p.method,
+                        fecha: p.paidAt,
+                        referencia: p.reference,
+                        cobrado_por: p.collectedByName,
+                    })),
+                    notas: order.notes,
+                    es_copia: !!dto.copy,
+                },
+            },
+            orderId,
+            `order-print-${printRequestId}`,
+        );
+        if (!ok) throw bad('No se pudo encolar la impresión');
+        return { queued: true };
     }
 }

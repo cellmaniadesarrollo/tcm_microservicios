@@ -398,6 +398,7 @@ export class PartRequestService {
                 historial,
                 arrival: pr.arrival,
                 orderStatusName: pr.order?.currentStatus?.name ?? null,
+                sales_order_line_id: pr.sales_order_line_id,
             });
 
             return {
@@ -610,6 +611,7 @@ export class PartRequestService {
             historial,
             arrival: pr.arrival,
             orderStatusName: pr.order?.currentStatus?.name ?? null,   // 👈 esta
+            sales_order_line_id: pr.sales_order_line_id,
         });
 
         // ─── Bloque de litigio ───
