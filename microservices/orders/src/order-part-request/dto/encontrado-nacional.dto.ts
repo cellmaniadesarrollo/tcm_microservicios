@@ -7,7 +7,8 @@ export interface EncontradoNacionalDto {
     // Si no viene, "proveedor" es obligatorio y se crea uno nuevo.
     providerId?: number;
     proveedor?: string;
-
+    tipoIdentificacion?: string;
+    numeroIdentificacion?: string;
     precio: number;
     cantidad?: number;
     contactoProveedor?: string;

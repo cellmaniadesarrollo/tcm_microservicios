@@ -10,7 +10,7 @@ import { CatalogsEventsListener } from '../devices-replica/devices-events.listen
 // import { SpareAssignmentsEventsListener } from '../spare-assignments/spare-assignments-events.listener';
 // import { ReportingHubEventsListener } from '../reporting-hub/reporting-hub-events.listener';
 // import { InvoicesEventsListener } from '../invoices/invoices-events.listener';
-
+import { PartRequestEventsListener } from '../incoming-spares/listeners/part-request-events.listener';
 
 @Injectable()
 export class KafkaListenersOrchestrator implements OnModuleInit {
@@ -25,6 +25,7 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
         // private readonly reportingHubListener: ReportingHubEventsListener,
         // private readonly invoicesListener: InvoicesEventsListener,
         private readonly catalogsListener: CatalogsEventsListener,
+        private readonly partRequestListener: PartRequestEventsListener,
     ) { }
 
     async onModuleInit() {
@@ -54,6 +55,9 @@ export class KafkaListenersOrchestrator implements OnModuleInit {
 
         try { this.catalogsListener.registerHandlers(); }
         catch (e) { console.error('❌ Catalogs handler error:', e); }
+
+        try { this.partRequestListener.registerHandlers(); }
+        catch (e) { console.error('❌ PartRequest handler error:', e); }
 
         await this.kafkaConsumer.start();
     }

@@ -27,6 +27,12 @@ export class Provider {
     @Column({ nullable: true })
     contacto?: string;
 
+    @Column({ type: 'varchar', length: 15, nullable: true })
+    tipoIdentificacion?: string;
+
+    @Column({ type: 'varchar', length: 20, nullable: true })
+    numeroIdentificacion?: string;
+
     @OneToMany(() => ProviderAccount, (a) => a.provider, { cascade: true })
     cuentas!: ProviderAccount[];
 

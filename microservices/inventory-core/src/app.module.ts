@@ -27,6 +27,7 @@ import { DeviceIntakesModule } from './device-intakes/device-intakes.module';
 import { PrintJobsModule } from './print-jobs/print-jobs.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ReservationsModule } from './reservations/reservations.module';
+import { IncomingSparesModule } from './incoming-spares/incoming-spares.module';
 
 @Module({
   imports: [
@@ -80,7 +81,7 @@ import { ReservationsModule } from './reservations/reservations.module';
     StockTransfersModule,
     DeviceIntakesModule,
     ReservationsModule,
-
+    IncomingSparesModule,
   ],
 })
 export class AppModule { }

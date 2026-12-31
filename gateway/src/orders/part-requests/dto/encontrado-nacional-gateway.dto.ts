@@ -1,11 +1,13 @@
 // gateway/src/orders/dto/encontrado-nacional-gateway.dto.ts
 import {
+    IsIn,
     IsInt,
     IsNotEmpty,
     IsNumber,
     IsOptional,
     IsString,
     IsUrl,
+    MaxLength,
     Min
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -15,7 +17,7 @@ export class EncontradoNacionalGatewayDto {
     @IsInt({ message: 'El ID debe ser un número entero' })
     @Min(1, { message: 'El ID debe ser mayor a 0' })
     @IsNotEmpty({ message: 'El ID es obligatorio' })
-    id: number;
+    id!: number;
 
     @IsOptional()
     @Type(() => Number)
@@ -27,11 +29,20 @@ export class EncontradoNacionalGatewayDto {
     @IsString({ message: 'El nombre del proveedor debe ser un texto' })
     proveedor?: string;
 
+    @IsOptional()
+    @IsIn(['CEDULA', 'RUC', 'PASAPORTE'], { message: 'Tipo de identificación no válido' })
+    tipoIdentificacion?: string;
+
+    @IsOptional()
+    @IsString({ message: 'El número de identificación debe ser texto' })
+    @MaxLength(20, { message: 'El número de identificación es muy largo' })
+    numeroIdentificacion?: string;
+
     @Type(() => Number)
     @IsNumber({}, { message: 'El precio debe ser un número válido' })
     @Min(0, { message: 'El precio no puede ser negativo' })
     @IsNotEmpty({ message: 'El precio es obligatorio' })
-    precio: number;
+    precio!: number;
 
     @IsOptional()
     @Type(() => Number)

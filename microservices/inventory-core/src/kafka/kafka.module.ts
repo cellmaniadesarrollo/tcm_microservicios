@@ -8,6 +8,7 @@ import { UsersEmployeesEventsModule } from '../users-employees-events/users-empl
 import { OrdersRelayModule } from '../orders-relay/orders-relay.module';
 import { SpareCancellationsModule } from '../spare-cancellations/spare-cancellations.module';
 import { DevicesReplicaModule } from '../devices-replica/devices-replica.module';
+import { IncomingSparesModule } from '../incoming-spares/incoming-spares.module';
 // import { CustomersEventsModule } from '../customers-events/customers-events.module';
 // import { SpareAssignmentsModule } from '../spare-assignments/spare-assignments.module';
 // import { ReportingHubModule } from '../reporting-hub/reporting-hub.module';
@@ -19,7 +20,8 @@ import { DevicesReplicaModule } from '../devices-replica/devices-replica.module'
         CompaniesModule,
         UsersEmployeesEventsModule, OrdersRelayModule,
         SpareCancellationsModule,
-        DevicesReplicaModule
+        DevicesReplicaModule,
+        IncomingSparesModule,
         // CustomersEventsModule,
         // SpareAssignmentsModule, ReportingHubModule, InvoicesModule, CatalogsModule
     ],

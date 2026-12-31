@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, ILike, Repository } from 'typeorm';
+import { EntityManager, ILike, IsNull, Repository } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { AwsS3Service } from '../aws-s3/aws-s3.service';
 import { PartRequest } from './entities/part-request.entity';
@@ -14,6 +14,7 @@ import { SearchProvidersDto } from './entities/search-providers.dto';
 import { Provider } from './entities/provider.entity';
 import { ProviderAccount } from './entities/provider-account.entity';
 import { mapUser, enrichPartRequestAttachmentsWithSignedUrls } from './helpers/part-requests.helpers';
+import { KafkaProducerService } from '../kafka/kafka.producer';
 
 /**
  * Dueño de la etapa de búsqueda/cotización: registrar "encontrado nacional"
@@ -26,6 +27,7 @@ export class PartRequestSourcingService {
         @InjectRepository(PartRequest) private readonly partRequestRepo: Repository<PartRequest>,
         @InjectRepository(Provider) private readonly providerRepo: Repository<Provider>,
         private readonly awsS3Service: AwsS3Service,
+        private readonly kafkaProducer: KafkaProducerService,
     ) { }
 
     async search(dto: SearchProvidersDto, user: { companyId: string }) {
@@ -45,6 +47,8 @@ export class PartRequestSourcingService {
         return providers.map((p) => ({
             id: p.id,
             nombre: p.nombre,
+            tipoIdentificacion: p.tipoIdentificacion,
+            numeroIdentificacion: p.numeroIdentificacion,
             contacto: p.contacto,
             cuentas: (p.cuentas ?? [])
                 .filter((c) => c.activa)
@@ -248,6 +252,15 @@ export class PartRequestSourcingService {
                 const savedProvider = await manager.save(nuevoProvider);
                 providerId = savedProvider.id;
             }
+        }
+
+        const numero = dto.numeroIdentificacion?.trim();
+        if (numero) {
+            // Sirve para proveedores nuevos y antiguos; no pisa un dato ya guardado
+            await manager.update(Provider, { id: providerId, numeroIdentificacion: IsNull() }, {
+                tipoIdentificacion: dto.tipoIdentificacion,
+                numeroIdentificacion: numero,
+            });
         }
 
 
