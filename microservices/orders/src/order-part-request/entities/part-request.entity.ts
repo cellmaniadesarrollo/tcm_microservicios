@@ -132,6 +132,13 @@ export class PartRequest {
 
     attachments?: Attachment[];
 
+    // ─── Origen: pedido de venta (inventario) ───
+    @Column({ type: 'uuid', nullable: true, unique: true })
+    sales_order_line_id?: string | null;
+
+    @Column({ type: 'int', nullable: true })
+    sales_order_number?: number | null;
+
     @CreateDateColumn()
     createdAt!: Date;
 

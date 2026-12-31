@@ -45,7 +45,7 @@ export class OrderPartSwapsService {
 
   private async getOrder(m: EntityManager, id: number, user: RpcUserContext) {
     const order = await m.findOne(Order, {
-      where: { id, company_id: user.companyId, branch_id: user.branchId },
+      where: { id, company_id: user.companyId },
       relations: ['currentStatus', 'type', 'customer', 'device', 'device.model', 'device.imeis'],
     });
     if (!order) throw new RpcException(new NotFoundException(`La orden ${id} no existe`));
@@ -264,7 +264,7 @@ export class OrderPartSwapsService {
 
     const notes = await this.dataSource.transaction(async (m) => {
       const swap = await m.findOne(OrderPartSwap, {
-        where: { id: swapId, company_id: user.companyId, branch_id: user.branchId },
+        where: { id: swapId, company_id: user.companyId },
         lock: { mode: 'pessimistic_write' },
       });
       if (!swap) throw new RpcException(new NotFoundException('El canje no existe'));
@@ -345,7 +345,7 @@ export class OrderPartSwapsService {
 
   async listByOrder(orderId: number, user: RpcUserContext) {
     await this.getOrder(this.dataSource.manager, orderId, user);
-    const base = { company_id: user.companyId, branch_id: user.branchId };
+    const base = { company_id: user.companyId };
     const swaps = await this.dataSource.getRepository(OrderPartSwap).find({
       where: [{ ...base, order_a_id: orderId }, { ...base, order_b_id: orderId }],
       relations: ['items'],
@@ -384,7 +384,6 @@ export class OrderPartSwapsService {
       where: {
         id: Not(order.id),
         company_id: user.companyId,
-        branch_id: user.branchId,
         device: { model: { models_id: modelId } },
       },
       relations: ['currentStatus', 'type', 'customer', 'device', 'device.model', 'device.imeis'],

@@ -20,4 +20,6 @@ export interface CreateReceiptDto {
     unitPrice: number;
     discountId?: string; // del catálogo; el monto lo calcula el servidor
   }[];
+  skipStock?: boolean;   // true cuando viene de pedido (usa reserva)
+  orderId?: string;
 }

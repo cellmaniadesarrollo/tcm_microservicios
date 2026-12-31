@@ -97,8 +97,15 @@ export function buildProgress(input: {
     historial: HistorialLike[];
     arrival?: { resuelto?: boolean } | null;
     orderStatusName?: string | null;
+    sales_order_line_id?: string | null;
 }) {
-    const { estado, historial } = input;
+    const { historial } = input;
+    const esPedido = !!input.sales_order_line_id;
+    // En un pedido, los estados de ingreso cuentan como llegada ya asignada
+    const estado =
+        esPedido && (input.estado === S.PENDIENTE_INGRESO || input.estado === S.INGRESADO_ASIGNADO)
+            ? S.LLEGADO_ASIGNADO
+            : input.estado;
     const tieneOrden = !!input.order_id;
     const ruta = detectarRuta(historial);
     const enLitigio = estado === S.LITIGIO;
@@ -111,7 +118,7 @@ export function buildProgress(input: {
         ) ||
         estado === S.PENDIENTE_INGRESO ||
         estado === S.INGRESADO_ASIGNADO;
-    const usaInventario = !tieneOrden || pasoPorInventario;
+    const usaInventario = !esPedido && (!tieneOrden || pasoPorInventario);
 
     // ─── Pasos de la solicitud ───
     const keys: string[] = [S.SOLICITADO];
@@ -196,7 +203,7 @@ export function buildProgress(input: {
             .filter((p) => p.status !== 'COMPLETADO' && p.status !== 'SALTADO')
             .map((p) => p.label);
 
-    const estado_visual = litigioResuelto ? 'LITIGIO_RESUELTO' : estado;
+    const estado_visual = litigioResuelto ? 'LITIGIO_RESUELTO' : input.estado;
 
     return {
         ruta,
