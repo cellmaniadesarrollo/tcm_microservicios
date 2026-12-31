@@ -46,8 +46,8 @@ export class SpareAssignment {
     @Column({ type: 'decimal', precision: 10, scale: 2 })
     unit_price!: number;
 
-    @Column({ type: 'int' })
-    batch_number!: number;
+    @Column({ type: 'int', nullable: true })
+    batch_number!: number | null;
 
     @Column({ type: 'boolean', default: false })
     is_billable_in_repair_orders!: boolean;
