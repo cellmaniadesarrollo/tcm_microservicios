@@ -2570,7 +2570,11 @@ export class ReceiptsService {
     }
 
 
-    async listBySupplier(supplierId: string, query: { page?: number; limit?: number }, companyId: string) {
+    async listBySupplier(
+        supplierId: string,
+        query: { page?: number; limit?: number; pending?: string },
+        companyId: string,
+    ) {
         if (!UUID_RE.test(String(supplierId))) throw bad('El proveedor no es válido');
 
         const page = Math.max(Math.trunc(Number(query.page)) || 1, 1);
@@ -2585,6 +2589,12 @@ export class ReceiptsService {
             .innerJoin('r.documentType', 'dt')
             .where('r.companyId = :companyId', { companyId })
             .andWhere('r.supplierId = :supplierId', { supplierId });
+
+        const onlyPending = query.pending === 'true';
+        if (onlyPending) {
+            qb.andWhere('r.status <> :voided', { voided: ReceiptStatus.VOIDED })
+                .andWhere('r.total > r.paidTotal');
+        }
 
         const total = await qb.getCount();
 
@@ -2601,8 +2611,8 @@ export class ReceiptsService {
             .addSelect('dt.id', 'documentTypeId')
             .addSelect('dt.code', 'documentTypeCode')
             .addSelect('dt.name', 'documentTypeName')
-            .orderBy('r.issueDate', 'DESC')
-            .addOrderBy('r.code', 'DESC')
+            .orderBy('r.issueDate', onlyPending ? 'ASC' : 'DESC')
+            .addOrderBy('r.code', onlyPending ? 'ASC' : 'DESC')
             .offset((page - 1) * limit)
             .limit(limit)
             .getRawMany();
