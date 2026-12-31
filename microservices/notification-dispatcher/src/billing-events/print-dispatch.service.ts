@@ -112,7 +112,14 @@ export class PrintDispatchService {
                     body: JSON.stringify(payload),
                     signal: AbortSignal.timeout(15000),
                 });
-                if (!r.ok) throw new Error(`Impresora respondió ${r.status}: ${(await r.text()).slice(0, 200)}`);
+                if (!r.ok) {
+                    const body = await r.text();
+                    const detail =
+                        r.headers.get('ngrok-error-code') ??
+                        body.match(/ERR_NGROK_\d+/)?.[0] ??
+                        body.slice(0, 200);
+                    throw new Error(`Impresora respondió ${r.status} en ${baseUrl}${path}: ${detail}`);
+                }
                 return;
             } catch (e: any) {
                 lastError = e;
