@@ -163,7 +163,7 @@ export class InvoicesService {
                 line.installation_price =
                     sa.installation_price == null ? null : Number(sa.installation_price);
                 line.sku = sa.sku;
-                line.batch_number = sa.batch_number;
+                line.batch_number = sa.batch_number ?? undefined;
                 line.product_name = sa.product_name;
                 if (sa.installation_price != null && sa.extra_service_id != null) {
                     installationExtraIds.add(sa.extra_service_id);
