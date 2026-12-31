@@ -11,7 +11,7 @@ export class SalesOrder {
     @Column({ name: 'company_id', type: 'uuid' }) companyId!: string;
     @Column({ type: 'int' }) number!: number;
     @Column({ name: 'client_request_id', type: 'uuid' }) clientRequestId!: string;
-    @Column({ name: 'customer_id', type: 'int' }) customerId!: number;
+    @Column({ name: 'customer_id', type: 'varchar', length: 50 }) customerId!: string;
     @Column({ name: 'customer_name', length: 200 }) customerName!: string;
     /** Precio final, IVA incluido. */
     @Column({ type: 'numeric', precision: 12, scale: 2 }) total!: string;
@@ -33,12 +33,16 @@ export class SalesOrderLine {
     /** null = todavía no existe en el catálogo (POR IDENTIFICAR). */
     @Column({ name: 'product_id', type: 'uuid', nullable: true }) productId!: string | null;
     @Column({ length: 300 }) description!: string;
+    @Column({ name: 'part_type', type: 'varchar', length: 100, nullable: true }) partType!: string | null;
     @Column({ type: 'int' }) quantity!: number;
     @Column({ name: 'unit_price', type: 'numeric', precision: 12, scale: 2 }) unitPrice!: string;
     /** Total real de la línea, IVA incluido. null = todavía sin precio real. */
     @Column({ name: 'final_total', type: 'numeric', precision: 12, scale: 2, nullable: true }) finalTotal!: string | null;
     @Column({ name: 'replaced_at', type: 'timestamptz', nullable: true }) replacedAt!: Date | null;
     @Column({ name: 'replaced_by_name', type: 'varchar', length: 150, nullable: true }) replacedByName!: string | null;
+    @Column({ name: 'product_sku', type: 'varchar', length: 80, nullable: true }) productSku!: string | null;
+    @Column({ name: 'product_name', type: 'varchar', length: 300, nullable: true }) productName!: string | null;
+    @Column({ name: 'lot_codes', type: 'varchar', length: 200, nullable: true }) lotCodes!: string | null;
 }
 
 /** Los pagos nunca se borran ni se editan: solo se anulan. */
@@ -51,7 +55,7 @@ export class SalesOrderPayment {
     @Column({ name: 'order_id', type: 'uuid' }) orderId!: string;
     @Column({ name: 'client_request_id', type: 'uuid' }) clientRequestId!: string;
     @Column({ type: 'numeric', precision: 12, scale: 2 }) amount!: string;
-    @Column({ type: 'enum', enum: OrderPaymentMethod }) method!: OrderPaymentMethod;
+        @Column({ type: 'varchar', length: 2 }) method!: string;
     @Column({ type: 'varchar', length: 100, nullable: true }) reference!: string | null;
     /** Quién cobró y cuándo: los pone el servidor. */
     @Column({ name: 'collected_by_id', type: 'uuid' }) collectedById!: string;
@@ -60,4 +64,5 @@ export class SalesOrderPayment {
     @Column({ name: 'voided_at', type: 'timestamptz', nullable: true }) voidedAt!: Date | null;
     @Column({ name: 'voided_by_id', type: 'uuid', nullable: true }) voidedById!: string | null;
     @Column({ name: 'void_reason', type: 'varchar', length: 500, nullable: true }) voidReason!: string | null;
+        @Column({ name: 'proof_key', type: 'varchar', length: 500, nullable: true }) proofKey!: string | null;
 }

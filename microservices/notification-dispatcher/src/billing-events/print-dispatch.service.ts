@@ -13,6 +13,7 @@ interface PrintJob {
     companyId: string;
     establishment: string; // 001
     label: string;         // "FACTURA 001-001-000000046"
+    path?: string;         // ruta del PrintService (por defecto /api/print)
     build: () => Record<string, unknown>;
 }
 
@@ -68,7 +69,7 @@ export class PrintDispatchService {
         try {
             const payload = job.build();
             const url = await this.resolveUrl(job.companyId, job.establishment);
-            await this.post(url, payload);
+            await this.post(url, payload, job.path);
             log.status = 'SENT';
             log.sentAt = new Date();
             log.errorMessage = undefined;
@@ -98,11 +99,11 @@ export class PrintDispatchService {
         return String(res.url).replace(/\/+$/, '');
     }
 
-    private async post(baseUrl: string, payload: Record<string, unknown>) {
+    private async post(baseUrl: string, payload: Record<string, unknown>, path = '/api/print') {
         let lastError: any;
         for (let i = 1; i <= 3; i++) {
             try {
-                const r = await fetch(`${baseUrl}/api/print`, {
+                const r = await fetch(`${baseUrl}${path}`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -111,7 +112,14 @@ export class PrintDispatchService {
                     body: JSON.stringify(payload),
                     signal: AbortSignal.timeout(15000),
                 });
-                if (!r.ok) throw new Error(`Impresora respondió ${r.status}: ${(await r.text()).slice(0, 200)}`);
+                if (!r.ok) {
+                    const body = await r.text();
+                    const detail =
+                        r.headers.get('ngrok-error-code') ??
+                        body.match(/ERR_NGROK_\d+/)?.[0] ??
+                        body.slice(0, 200);
+                    throw new Error(`Impresora respondió ${r.status} en ${baseUrl}${path}: ${detail}`);
+                }
                 return;
             } catch (e: any) {
                 lastError = e;

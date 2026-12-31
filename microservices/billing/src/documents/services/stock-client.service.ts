@@ -120,12 +120,16 @@ export class StockClientService implements OnModuleInit, OnModuleDestroy {
   }
 
   reserve(orderId: string, user: { companyId: string; userId: string },
-    lines: { orderLineId: string; productId: string; quantity: number }[]) {
+    lines: { orderLineId: string; productId: string; quantity: number; lotId?: string }[]) {
     return this.call('reservation.create', { dto: { orderId, lines }, user });
   }
 
   reservationStatus(orderId: string, user: { companyId: string; userId: string }) {
     return this.call('reservation.status', { orderId, user });
+  }
+
+  consumeReservation(orderId: string, user: { companyId: string; userId: string }) {
+    return this.call('reservation.consume', { orderId, user });
   }
 
   cancelReservation(orderId: string, user: { companyId: string; userId: string }) {
