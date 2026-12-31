@@ -22,6 +22,7 @@ export const STOCK_MOVEMENT_REASONS_SEED: ReadonlyArray<{
         { code: 'GARANTIA', name: 'GARANTIA', direction: VoucherDirection.OUT, orderLink: ReasonOrderLink.REQUIRED, isReturnable: true, sortOrder: 50 },
         { code: 'VENTA', name: 'VENTA', direction: VoucherDirection.OUT, orderLink: ReasonOrderLink.FORBIDDEN, isReturnable: false, sortOrder: 60 },
         { code: 'REPARACION', name: 'REPARACION', direction: VoucherDirection.OUT, orderLink: ReasonOrderLink.REQUIRED, isReturnable: true, sortOrder: 70 },
+        { code: 'TRASPASO_POST_ENTREGA', name: 'TRASPASO POST ENTREGA', direction: VoucherDirection.OUT, orderLink: ReasonOrderLink.REQUIRED, isReturnable: false, sortOrder: 80 },
 
         // ── Entradas / Retornos (IN) — existente ──
         { code: 'NO_REQUERIDO', name: 'NO REQUERIDO', direction: VoucherDirection.IN, orderLink: ReasonOrderLink.REQUIRED, isReturnable: false, sortOrder: 110 },

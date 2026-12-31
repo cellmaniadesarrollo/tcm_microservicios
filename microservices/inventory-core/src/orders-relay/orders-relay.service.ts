@@ -4,7 +4,8 @@ import { RpcException } from '@nestjs/microservices';
 import { DataSource, Repository } from 'typeorm';
 import { OrderReplica } from './entities/order-replica.entity';
 import { toDeviceColumns, toOrderReplica } from './mappers/order-replica.mapper';
-import { ORDER_STATUSES_BLOCK_ISSUE } from '../stock-vouchers/enums/stock-voucher.enums';
+import { canIssueForOrder, isPostDeliveryTransfer, ORDER_STATUS, ORDER_STATUSES_BLOCK_ISSUE, VoucherDirection } from '../stock-vouchers/enums/stock-voucher.enums';
+import { StockMovementReason } from '../stock-vouchers/entities/stock-movement-reason.entity';
 
 const BULK_CHUNK_SIZE = 500; // 17 columnas x 500 = 8500 params (límite PG: 65535)
 const SEARCH_LIMIT = 20;
@@ -46,6 +47,8 @@ export class OrdersRelayService {
         private readonly orderRepo: Repository<OrderReplica>,
         @InjectDataSource()
         private readonly dataSource: DataSource,
+        @InjectRepository(StockMovementReason)
+        private readonly reasonRepo: Repository<StockMovementReason>,
     ) { }
 
     // ── Checkpoint para el sync incremental ──────────────────────
@@ -178,8 +181,20 @@ export class OrdersRelayService {
     // ── Buscador para selects (sin paginación) ───────────────────
 
 
-    async search(companyId: string, search?: string) {
+    async search(companyId: string, search?: string, reasonId?: string) {
         const raw = (search ?? '').trim().slice(0, 100);
+
+        let reasonName: string | undefined;
+        if (reasonId) {
+            const reason = await this.reasonRepo.findOne({
+                where: { id: reasonId, companyId, direction: VoucherDirection.OUT, status: true },
+                select: { id: true, name: true },
+            });
+            if (!reason) {
+                throw new RpcException(new BadRequestException('Motivo no válido.'));
+            }
+            reasonName = reason.name;
+        }
 
         const qb = this.orderRepo
             .createQueryBuilder('o')
@@ -194,9 +209,13 @@ export class OrdersRelayService {
             }
             qb.andWhere('o.order_number = :orderNumber', { orderNumber: Number(digits) });
         } else {
-            qb.andWhere('o.status_id NOT IN (:...blocked)', {
-                blocked: [...ORDER_STATUSES_BLOCK_ISSUE],
-            });
+            if (isPostDeliveryTransfer(reasonName)) {
+                qb.andWhere('o.status_id = :delivered', { delivered: ORDER_STATUS.DELIVERED });
+            } else {
+                qb.andWhere('o.status_id NOT IN (:...blocked)', {
+                    blocked: [...ORDER_STATUSES_BLOCK_ISSUE],
+                });
+            }
 
             const tokens = raw
                 .split(/\s+/)
@@ -224,8 +243,6 @@ export class OrdersRelayService {
             .limit(SEARCH_LIMIT)
             .getMany();
 
-        const blocked: number[] = [...ORDER_STATUSES_BLOCK_ISSUE];
-
         return orders.map((o) => ({
             id: o.id,
             orderNumber: o.order_number,
@@ -234,10 +251,9 @@ export class OrdersRelayService {
             deviceType: o.device_type,
             orderType: o.order_type_name,
             status: { id: o.status_id, name: o.status_name },
-            canIssue: !blocked.includes(o.status_id),
+            canIssue: canIssueForOrder(o.status_id, reasonName),
         }));
     }
-
     // ── Autoaceptar revisiones de órdenes entregadas ─────────────
     // Lee el estado desde la réplica: un evento atrasado no acepta nada por error.
     private async autoAcceptDelivered(orderIds: number[]): Promise<void> {
