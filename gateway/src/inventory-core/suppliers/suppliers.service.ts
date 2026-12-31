@@ -43,4 +43,7 @@ export class SuppliersService {
     async listPayments(query: SupplierPaymentsQueryDto, user: UserCtx) {
         return this.inventoryClient.send('list_supplier_payments', { query, user });
     }
+    async countPending(user: UserCtx) {
+        return this.inventoryClient.send('count_supplier_pending_payments', { user });
+    }
 }
