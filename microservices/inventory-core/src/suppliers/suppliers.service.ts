@@ -8,6 +8,9 @@ import { RpcException } from '@nestjs/microservices';
 import { Supplier } from './entities/supplier.entity';
 import { ListSuppliersPayload } from './dto/list-suppliers.payload';
 import { UpdateSupplierPayload } from './dto/update-supplier.payload';
+import { PaymentMethod, ReceiptStatus } from '../receipts/enums/receipt.enums';
+import { ReceiptPayment } from '../receipts/entities/receipt-payment.entity';
+import { Receipt } from '../receipts/entities/receipt.entity';
 const IDENTIFICATION_TYPE_LABELS: Record<IdentificationType, string> = {
     [IdentificationType.RUC]: 'RUC',
     [IdentificationType.CEDULA]: 'Cédula',
@@ -30,6 +33,45 @@ const SORT_COLUMNS: Record<NonNullable<ListSuppliersPayload['sortBy']>, string> 
 
 const MAX_SEARCH_TOKENS = 5;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
+
+// ═════════ 2. CONSTANTES (fuera de la clase) ═════════
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PAYMENTS_PAGE_SIZE = 50;
+
+// AJUSTA las claves a los valores reales de tu enum PaymentMethod
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+    CASH: 'Efectivo',
+    TRANSFER: 'Transferencia',
+    CHECK: 'Cheque',
+    CARD: 'Tarjeta',
+    OTHER: 'Otro',
+};
+
+const PAYMENT_STATUS_FILTERS = [
+    { value: 'ACTIVE', label: 'Vigentes' },
+    { value: 'VOIDED', label: 'Anulados' },
+    { value: 'ALL', label: 'Todos' },
+];
+
+export interface ListSupplierPaymentsQuery {
+    page?: number;
+    limit?: number;
+    supplierId?: string;
+    method?: string;
+    status?: 'ACTIVE' | 'VOIDED' | 'ALL';
+    dateFrom?: string; // YYYY-MM-DD
+    dateTo?: string;   // YYYY-MM-DD
+    search?: string;
+}
+
+const badRequest = (message: string) => new RpcException(new BadRequestException(message));
+
+const isDate = (s: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
+};
 @Injectable()
 export class SuppliersService {
     constructor(
@@ -267,6 +309,181 @@ export class SuppliersService {
             tradeName: s.tradeName ?? null,
             status: s.status,
             label: `${s.identificationNumber} - ${s.businessName}`,
+        }));
+    }
+
+
+    /** Opciones para los selects del listado de pagos. */
+    async getPaymentFilterOptions(companyId: string) {
+        // Solo proveedores con ingresos vigentes (incluye inactivos: pueden tener deuda)
+        const suppliers = await this.supplierRepo
+            .createQueryBuilder('s')
+            .select(['s.id', 's.identificationNumber', 's.businessName'])
+            .where('s.companyId = :companyId', { companyId })
+            .andWhere(
+                `EXISTS (SELECT 1 FROM receipts r WHERE r.supplier_id = s.id AND r.status <> :voided)`,
+                { voided: ReceiptStatus.VOIDED },
+            )
+            .orderBy('s.businessName', 'ASC')
+            .getMany();
+
+        return {
+            suppliers: suppliers.map((s) => ({
+                value: s.id,
+                label: `${s.identificationNumber} - ${s.businessName}`,
+            })),
+            methods: Object.values(PaymentMethod).map((value) => ({
+                value,
+                label: PAYMENT_METHOD_LABELS[value] ?? value,
+            })),
+            statuses: PAYMENT_STATUS_FILTERS,
+        };
+    }
+
+    /**
+     * Pagos a proveedores. En la página 1 van primero los pendientes (uno por proveedor).
+     * La paginación cuenta SOLO pagos, así los pendientes no descuadran las páginas.
+     */
+    async listPayments(query: ListSupplierPaymentsQuery, companyId: string) {
+        const page = Math.max(Math.trunc(Number(query.page)) || 1, 1);
+        const limit = Math.min(Math.max(Math.trunc(Number(query.limit)) || 10, 1), MAX_PAYMENTS_PAGE_SIZE);
+        const status = query.status || 'ACTIVE';
+        const { supplierId, method, dateFrom, dateTo } = query;
+        const term = query.search?.trim();
+
+        if (supplierId && !UUID_RE.test(supplierId)) throw badRequest('El proveedor no es válido');
+        if (method && !Object.values(PaymentMethod).includes(method as PaymentMethod)) {
+            throw badRequest('El método de pago no es válido');
+        }
+        if (!PAYMENT_STATUS_FILTERS.some((f) => f.value === status)) throw badRequest('El estado no es válido');
+        if (dateFrom && !isDate(dateFrom)) throw badRequest('La fecha inicial no es válida');
+        if (dateTo && !isDate(dateTo)) throw badRequest('La fecha final no es válida');
+        if (dateFrom && dateTo && dateFrom > dateTo) throw badRequest('El rango de fechas no es válido');
+
+        const qb = this.dataSource
+            .createQueryBuilder(ReceiptPayment, 'p')
+            .innerJoin('p.receipt', 'r')
+            .innerJoin('r.supplier', 's')
+            .where('p.companyId = :companyId', { companyId });
+
+        if (supplierId) qb.andWhere('r.supplierId = :supplierId', { supplierId });
+        if (method) qb.andWhere('p.method = :method', { method });
+        if (status === 'ACTIVE') qb.andWhere('p.voidedAt IS NULL');
+        if (status === 'VOIDED') qb.andWhere('p.voidedAt IS NOT NULL');
+        if (dateFrom) qb.andWhere('p.paidAt >= :dateFrom', { dateFrom });
+        if (dateTo) qb.andWhere('p.paidAt <= :dateTo', { dateTo });
+        if (term) {
+            const like = `%${escapeLike(term)}%`;
+            qb.andWhere(new Brackets((w) => {
+                w.where('p.reference ILIKE :like', { like })
+                    .orWhere('r.documentNumber ILIKE :like', { like })
+                    .orWhere('s.businessName ILIKE :like', { like })
+                    .orWhere('s.identificationNumber ILIKE :like', { like });
+            }));
+        }
+
+        const totals = await qb
+            .clone()
+            .select('COUNT(*)', 'count')
+            .addSelect('COALESCE(SUM(p.amount) FILTER (WHERE p.voidedAt IS NULL), 0)::numeric(14,2)', 'paid')
+            .getRawOne<{ count: string; paid: string }>();
+
+        const rows = await qb
+            .select('p.id', 'id')
+            .addSelect('p.amount', 'amount')
+            .addSelect(`to_char(p.paidAt, 'YYYY-MM-DD')`, 'paidAt')
+            .addSelect('p.method', 'method')
+            .addSelect('p.reference', 'reference')
+            .addSelect('p.note', 'note')
+            .addSelect('p.proofName', 'proofName')
+            .addSelect('p.proofMime', 'proofMime')
+            .addSelect('p.createdById', 'createdById')
+            .addSelect('p.voidedAt', 'voidedAt')
+            .addSelect('p.voidReason', 'voidReason')
+            .addSelect('r.id', 'receiptId')
+            .addSelect('r.code', 'receiptCode')
+            .addSelect('r.documentNumber', 'documentNumber')
+            .addSelect('s.id', 'supplierId')
+            .addSelect('s.code', 'supplierCode')
+            .addSelect('s.businessName', 'businessName')
+            .addSelect('s.identificationNumber', 'identificationNumber')
+            .orderBy('p.paidAt', 'DESC')
+            .addOrderBy('p.createdAt', 'DESC')
+            .addOrderBy('p.id', 'ASC')
+            .offset((page - 1) * limit)
+            .limit(limit)
+            .getRawMany();
+
+        const payments = rows.map((p) => ({
+            type: 'PAYMENT' as const,
+            id: p.id,
+            supplier: {
+                id: p.supplierId,
+                code: Number(p.supplierCode),
+                businessName: p.businessName,
+                identificationNumber: p.identificationNumber,
+            },
+            amount: p.amount,
+            paidAt: p.paidAt,
+            method: { value: p.method, label: PAYMENT_METHOD_LABELS[p.method] ?? p.method },
+            reference: p.reference ?? null,
+            note: p.note ?? null,
+            receipt: { id: p.receiptId, code: Number(p.receiptCode), documentNumber: p.documentNumber ?? null },
+            proof: p.proofName ? { name: p.proofName, mime: p.proofMime } : null,
+            voided: p.voidedAt ? { at: p.voidedAt, reason: p.voidReason } : null,
+            createdById: p.createdById,
+        }));
+
+        const pending = page === 1 ? await this.loadPendingBySupplier(companyId, supplierId) : [];
+        const total = Number(totals?.count ?? 0);
+        const pendingCents = pending.reduce((sum, x) => sum + Math.round(Number(x.balance) * 100), 0);
+
+        return {
+            items: [...pending, ...payments],
+            summary: {
+                paidTotal: totals?.paid ?? '0.00',
+                // Solo en la página 1
+                pendingTotal: page === 1 ? (pendingCents / 100).toFixed(2) : null,
+            },
+            meta: { total, page, limit, totalPages: Math.max(Math.ceil(total / limit), 1) },
+        };
+    }
+
+    /** Saldo pendiente actual por proveedor (no depende de fechas ni de método). */
+    private async loadPendingBySupplier(companyId: string, supplierId?: string) {
+        const qb = this.dataSource
+            .createQueryBuilder(Receipt, 'r')
+            .innerJoin('r.supplier', 's')
+            .select('s.id', 'supplierId')
+            .addSelect('s.code', 'supplierCode')
+            .addSelect('s.businessName', 'businessName')
+            .addSelect('s.identificationNumber', 'identificationNumber')
+            .addSelect('COUNT(*)', 'receiptCount')
+            .addSelect('SUM(r.total - r.paidTotal)', 'balance')
+            .addSelect(`to_char(MIN(r.issueDate), 'YYYY-MM-DD')`, 'oldestIssueDate')
+            .where('r.companyId = :companyId', { companyId })
+            .andWhere('r.status <> :voided', { voided: ReceiptStatus.VOIDED })
+            .andWhere('r.total > r.paidTotal')
+            .groupBy('s.id')
+            .orderBy('balance', 'DESC')
+            .addOrderBy('s.id', 'ASC');
+
+        if (supplierId) qb.andWhere('r.supplierId = :supplierId', { supplierId });
+
+        const rows = await qb.getRawMany();
+
+        return rows.map((x) => ({
+            type: 'PENDING' as const,
+            id: `pending-${x.supplierId}`,
+            supplier: {
+                id: x.supplierId,
+                code: Number(x.supplierCode),
+                businessName: x.businessName,
+                identificationNumber: x.identificationNumber,
+            },
+            balance: x.balance as string,
+            receiptCount: Number(x.receiptCount),
+            oldestIssueDate: x.oldestIssueDate as string,
         }));
     }
 }

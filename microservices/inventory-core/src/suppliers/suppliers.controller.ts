@@ -130,4 +130,39 @@ export class SuppliersController {
       throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
     }
   }
+  // Agregar dentro de la clase SuppliersController
+
+  @MessagePattern({ cmd: 'get_supplier_payment_filters' })
+  async getPaymentFilters(@Payload() data: any) {
+    if (!data?.user?.companyId || !data?.user?.userId) {
+      throw new RpcException(
+        new BadRequestException('Payload incompleto: falta user.companyId o user.userId'),
+      );
+    }
+    try {
+      return await this.suppliersService.getPaymentFilterOptions(data.user.companyId);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      if (error instanceof HttpException) throw new RpcException(error);
+      this.logger.error('Error en get_supplier_payment_filters', error?.stack ?? error);
+      throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
+    }
+  }
+
+  @MessagePattern({ cmd: 'list_supplier_payments' })
+  async listPayments(@Payload() data: any) {
+    if (!data?.user?.companyId || !data?.user?.userId) {
+      throw new RpcException(
+        new BadRequestException('Payload incompleto: falta user.companyId o user.userId'),
+      );
+    }
+    try {
+      return await this.suppliersService.listPayments(data.query ?? {}, data.user.companyId);
+    } catch (error: any) {
+      if (error instanceof RpcException) throw error;
+      if (error instanceof HttpException) throw new RpcException(error);
+      this.logger.error('Error en list_supplier_payments', error?.stack ?? error);
+      throw new RpcException(new InternalServerErrorException('Error interno en MS Inventario'));
+    }
+  }
 }

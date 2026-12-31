@@ -6,6 +6,8 @@ import { CreateSupplierGatewayDto } from './dto/create-supplier-gateway.dto';
 import { ListSuppliersQueryDto } from './dto/list-suppliers-query.dto';
 import { UpdateSupplierGatewayDto } from './dto/update-supplier-gateway.dto';
 import { UpdateSupplierStatusGatewayDto } from './dto/update-supplier-status-gateway.dto';
+import { SupplierReceiptsQueryDto } from './dto/supplier-receipts-query.dto';
+import { SupplierPaymentsQueryDto } from './dto/supplier-payments-query.dto';
 
 
 @Controller('suppliers')
@@ -28,6 +30,16 @@ export class SuppliersController {
     @Get()
     async list(@Query() query: ListSuppliersQueryDto, @User() user: any) {
         return this.suppliersService.list(query, this.ctx(user));
+    }
+
+    @Get('payments/filters')
+    async getPaymentFilters(@User() user: any) {
+        return this.suppliersService.getPaymentFilters(this.ctx(user));
+    }
+
+    @Get('payments')
+    async listPayments(@Query() query: SupplierPaymentsQueryDto, @User() user: any) {
+        return this.suppliersService.listPayments(query, this.ctx(user));
     }
 
     @Get(':id')
@@ -53,4 +65,15 @@ export class SuppliersController {
     ) {
         return this.suppliersService.updateSupplierStatus(id, dto.status, this.ctx(user));
     }
+
+    // suppliers.controller.ts
+    @Get(':id/receipts')
+    async listReceipts(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Query() query: SupplierReceiptsQueryDto,
+        @User() user: any,
+    ) {
+        return this.suppliersService.listReceipts(id, query, this.ctx(user));
+    }
+
 }
