@@ -68,6 +68,37 @@ export class PartRequestSourcingService {
         files: Array<{ buffer: string; originalname: string; mimetype: string; size: number }>,
         user: { userId: string; companyId: string },
     ) {
+        // Primero guarda todo (transacción)
+        const result = await this.guardarEncontradoNacional(dto, files, user);
+
+        // Ya confirmado en la base, avisa a inventory-core
+        const provider = await this.providerRepo.findOne({
+            where: { id: result.sourcing.provider_id },
+        });
+
+        await this.kafkaProducer.emit(
+            'ms.part-request.found',
+            'part-request.found',
+            {
+                partRequestId: result.id,
+                companyId: user.companyId,
+                description: result.descripcion,
+                quantity: result.sourcing.cantidad,
+                unitCost: String(result.sourcing.precio),
+                supplierName: provider?.nombre ?? '',
+                supplierIdentification: provider?.numeroIdentificacion ?? null,
+            },
+            String(result.id),
+        );
+
+        return result;
+    }
+
+    private async guardarEncontradoNacional(
+        dto: EncontradoNacionalDto,
+        files: Array<{ buffer: string; originalname: string; mimetype: string; size: number }>,
+        user: { userId: string; companyId: string },
+    ) {
         return this.partRequestRepo.manager.transaction(async (manager) => {
             const partRequest = await manager
                 .createQueryBuilder(PartRequest, 'pr')
@@ -101,7 +132,7 @@ export class PartRequestSourcingService {
 
             // 1. Actualizar el pedido: estado + autoasignación + tipo + precio_venta (si vino)
             partRequest.estado = PartRequestStatus.ESPERA_DE_PAGO;
-            partRequest.tipo = PartRequestType.NACIONAL;
+            partRequest.tipoRepuesto = PartRequestType.NACIONAL;
             partRequest.responsable_busqueda_id = user.userId;
             if (dto.precioVenta !== undefined && dto.precioVenta !== null) {
                 partRequest.precio_venta = dto.precioVenta;
