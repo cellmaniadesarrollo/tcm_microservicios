@@ -43,6 +43,6 @@ export class OrdersRelayController {
     if (!companyId) {
       throw new RpcException(new BadRequestException('Empresa no identificada'));
     }
-    return this.ordersRelayService.search(companyId, data.search);
+    return this.ordersRelayService.search(companyId, data.search, data.reasonId);
   }
 }

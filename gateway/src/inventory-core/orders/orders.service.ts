@@ -12,6 +12,7 @@ export class OrdersService {
     ) {
         return this.inventoryClient.send('search_orders', {
             search: query.search,
+            reasonId: query.reasonId,
             user,
         });
     }

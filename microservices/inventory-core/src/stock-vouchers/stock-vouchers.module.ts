@@ -29,7 +29,20 @@ import { ClientsModule, Transport } from '@nestjs/microservices';
     AuditLogModule,
     AwsS3Module,
     OutboxModule,
-    SpareCancellationsModule
+    SpareCancellationsModule,
+    ClientsModule.register([
+      {
+        name: 'SPARE_BILLING',
+        transport: Transport.RMQ,
+        options: {
+          urls: [process.env.RABBIT_URL || 'amqp://rabbitmq:5672'],
+          queue: 'orders_spare_billing_queue',
+          queueOptions: { durable: true },
+          persistent: true,
+        },
+      },
+    ]),
+
   ],
   controllers: [StockVouchersController, StockVouchersCancellationController],
   providers: [StockVouchersService],

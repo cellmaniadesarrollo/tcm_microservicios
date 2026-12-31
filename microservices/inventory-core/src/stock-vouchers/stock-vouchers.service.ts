@@ -1,5 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { RpcException } from '@nestjs/microservices';
+import { BadRequestException, ConflictException, Inject, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { createHash, randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -33,6 +33,7 @@ import { StockVoucherReview } from './entities/stock-voucher-review.entity';
 import { StockVoucherReviewAttachment } from './entities/stock-voucher-review-attachment.entity';
 import { StockVoucherTransfer } from './entities/stock-voucher-transfer.entity';
 import { applySkuLotFilter, loadVoucherExtras, parseSkuLot } from './helpers/stock-voucher-list.helper';
+import { lastValueFrom, timeout } from 'rxjs';
 // Filtros fijos del selector de lotes. Para sumar otros, agrégalos aquí.
 
 // PRUEBAS: sin filtros, se listan todos los lotes con stock.
@@ -111,6 +112,7 @@ export class StockVouchersService {
         private readonly s3: AwsS3Service,
         private readonly outbox: OutboxService,
         private readonly cancellations: SpareCancellationsService,
+        @Inject('SPARE_BILLING') private readonly spareBilling: ClientProxy,
     ) { }
 
     // ═════════════════════════════ Crear ═════════════════════════════
@@ -282,23 +284,6 @@ export class StockVouchersService {
         });
         const installById = new Map(prods.map((p) => [p.id, p.installationPrice ?? null] as [string, string | null]));
 
-        await em.insert(StockVoucher, {
-            id: voucherId,
-            companyId,
-            code,
-            direction: VoucherDirection.OUT,
-            reasonId: reason.id,
-            branchId,
-            employeeId: input.employeeId,
-            orderId: order?.id ?? null,
-            orderNumber: order?.order_number ?? null,
-            originVoucherId: null,
-            note: input.note ?? null,
-            clientRequestId: input.clientRequestId,
-            requestHash: hash,
-            createdById: userId,
-        });
-
         const lineRows = input.lines.map((l, i) => {
             const m = movedByRef.get(lineIds[i])!;
             return {
@@ -316,6 +301,33 @@ export class StockVouchersService {
                 originLineId: null,
             };
         });
+
+        if (isPostDelivery) {
+            if (lineRows.some((l) => !l.billableInRepairOrders)) throw bad('El repuesto no es facturable');
+            const value = lineRows.reduce((t, l) => t + l.quantity * (Number(l.salePrice) + Number(l.installationPrice ?? 0)), 0);
+            const res = await lastValueFrom(this.spareBilling
+                .send({ cmd: 'check_post_delivery_billing' }, { orderId: order!.id, companyId, value })
+                .pipe(timeout(10_000)));
+            if (!res.allowed) throw bad(res.reason);
+        }
+
+        await em.insert(StockVoucher, {
+            id: voucherId,
+            companyId,
+            code,
+            direction: VoucherDirection.OUT,
+            reasonId: reason.id,
+            branchId,
+            employeeId: input.employeeId,
+            orderId: order?.id ?? null,
+            orderNumber: order?.order_number ?? null,
+            originVoucherId: null,
+            note: input.note ?? null,
+            clientRequestId: input.clientRequestId,
+            requestHash: hash,
+            createdById: userId,
+        });
+
         await em.insert(StockVoucherLine, lineRows);
 
         await this.insertLineUnits(em, input.lines.map((l, i) => ({ lineId: lineIds[i], unitIds: l.unitIds })));
