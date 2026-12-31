@@ -40,6 +40,6 @@ import { UserEmployeeCache } from '../users-employees-events/entities/user_emplo
   ],
   controllers: [SpareAssignmentsController, SpareAssignmentsSyncController],
   providers: [SpareAssignmentsService, SpareAssignmentsEventsListener],
-  exports: [SpareAssignmentsEventsListener],
+  exports: [SpareAssignmentsEventsListener, SpareAssignmentsService],
 })
 export class SpareAssignmentsModule { }

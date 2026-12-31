@@ -63,7 +63,10 @@ export class SpareAssignmentsService {
                     batch_number: spare.spare?.batchNumber,
                     is_billable_in_repair_orders: spare.spare?.isBillableInRepairOrders ?? false, // 🆕
                     origin: spare.origin === SPARE_ORIGIN.INVENTORY_CORE ? SPARE_ORIGIN.INVENTORY_CORE : SPARE_ORIGIN.LEGACY,
-                    status: (spare.status as SpareAssignmentStatus) ?? SpareAssignmentStatus.ACTIVE,
+                    status: spare.countsForOrder === false
+                        ? SpareAssignmentStatus.POST_DELIVERY
+                        : (spare.status as SpareAssignmentStatus) ?? SpareAssignmentStatus.ACTIVE,
+                    counts_for_order: spare.countsForOrder !== false,
                     returned_at: spare.returnedAt ?? null,
                     created_by_id: spare.createdById ?? null,
                     created_at: spare.createdAt,
@@ -84,6 +87,7 @@ export class SpareAssignmentsService {
                         'movement_id',
                         'quantity',
                         'status',
+                        'counts_for_order',
                         'returned_at',
                         'updated_at',
                         'is_billable_in_repair_orders',
@@ -96,7 +100,7 @@ export class SpareAssignmentsService {
 
             for (const e of entities) {
                 if (e.origin === SPARE_ORIGIN.INVENTORY_CORE && Number(e.installation_price) > 0) {
-                    try { await this.reconcileInstallationExtra(e.id); }
+                    try { await this.reconcileInstallationExtra(e.id, { syncQuantity: true }); }
                     catch (err: any) { console.warn(`⚠️ Extra de instalación ${e.id}:`, err?.message); }
                 }
             }
@@ -112,6 +116,7 @@ export class SpareAssignmentsService {
         const origin = data.origin === SPARE_ORIGIN.INVENTORY_CORE
             ? SPARE_ORIGIN.INVENTORY_CORE
             : SPARE_ORIGIN.LEGACY;
+        const countsForOrder = data.countsForOrder !== false; // si no viene, cuenta
 
         const assignment = this.repo.create({
             id: String(data.id),
@@ -125,7 +130,8 @@ export class SpareAssignmentsService {
             batch_number: data.spare.batchNumber,
             is_billable_in_repair_orders: data.spare.isBillableInRepairOrders ?? false,
             origin,
-            status: SpareAssignmentStatus.ACTIVE,
+            status: countsForOrder ? SpareAssignmentStatus.ACTIVE : SpareAssignmentStatus.POST_DELIVERY,
+            counts_for_order: countsForOrder,
             created_by_id: data.createdById ?? null,
             created_at: data.createdAt ?? data.assignedAt,
             updated_at: data.updatedAt ?? data.assignedAt,
@@ -150,8 +156,6 @@ export class SpareAssignmentsService {
         await this.repo.save(assignment);
         console.log(`✅ Repuesto asignado → order: ${data.orderId} | sku: ${data.spare.sku}`);
     }
-
-
 
     async cancelSpare(data: any): Promise<void> {
         await this.repo.update(
@@ -364,14 +368,14 @@ export class SpareAssignmentsService {
     }
 
     /**
-     * Retorno del sistema nuevo. `remainingQuantity` es ABSOLUTA, no un delta:
-     * reentregar el mismo evento no cambia el resultado.
-     *  - Parcial: baja `quantity` a lo que falta; el status NO cambia (una asignación
-     *    en cancellation_requested sigue así).
-     *  - Total: status = returned. `quantity` se conserva (como en el legacy).
-     *  - Ya returned, o remaining >= quantity actual (evento viejo repetido): se ignora.
-     * Si la asignación aún no existe, lanza para que el consumer reintente (assigned y
-     * returned van en topics distintos y pueden cruzarse).
+- Retorno del sistema nuevo. `remainingQuantity` es ABSOLUTA, no un delta:
+- reentregar el mismo evento no cambia el resultado.
+-  - Parcial: baja `quantity` a lo que falta; el status NO cambia (una asignación
+-    en cancellation_requested sigue así).
+-  - Total: status = returned. `quantity` se conserva (como en el legacy).
+-  - Ya returned, o remaining >= quantity actual (evento viejo repetido): se ignora.
+- Si la asignación aún no existe, lanza para que el consumer reintente (assigned y
+- returned van en topics distintos y pueden cruzarse).
      */
     private async returnSpareInventoryCore(data: any): Promise<void> {
         const movementId = String(data.movementId);
@@ -425,7 +429,7 @@ export class SpareAssignmentsService {
                 where: { id: assignmentId, origin: SPARE_ORIGIN.INVENTORY_CORE },
                 lock: { mode: 'pessimistic_write' },
             });
-            if (!sa) return;
+            if (!sa || !sa.counts_for_order) return;
 
             const price = sa.installation_price != null ? Number(sa.installation_price) : 0;
             if (price <= 0) return;

@@ -5,10 +5,11 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { OrderReplica } from './entities/order-replica.entity';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { OrdersEventsListener } from './orders-events.listener';
+import { StockMovementReason } from '../stock-vouchers/entities/stock-movement-reason.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([OrderReplica]),
+    TypeOrmModule.forFeature([OrderReplica, StockMovementReason,]),
     ClientsModule.register([
       {
         name: 'ORDERS_ASYNC',
