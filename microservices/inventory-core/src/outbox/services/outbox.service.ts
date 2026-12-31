@@ -1,12 +1,17 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ClientProxy } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
+import { lastValueFrom, timeout } from 'rxjs';
 import { DataSource, EntityManager, QueryDeepPartialEntity } from 'typeorm';
 
 import { OutboxEvent, OutboxStatus } from '../entities/outbox-event.entity';
 import { KafkaProducerService } from '../../kafka/kafka.producer';
 
+export type OutboxTransport = 'KAFKA' | 'RMQ';
+
 export interface OutboxInput {
     companyId: string;
+    transport?: OutboxTransport;
     topic: string;
     eventType: string;
     key: string;
@@ -16,6 +21,7 @@ export interface OutboxInput {
 interface ClaimedRow {
     id: string;
     seq: string;
+    transport: OutboxTransport;
     topic: string;
     eventType: string;
     key: string;
@@ -28,6 +34,7 @@ const BATCH_SIZE = 20;
 const LEASE_SECONDS = 60;                 // si el proceso cae a medio envío, la fila se reintenta tras este tiempo
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 15 * 60 * 1000;
+const RMQ_EMIT_TIMEOUT_MS = 10_000;
 
 @Injectable()
 export class OutboxService implements OnModuleInit, OnModuleDestroy {
@@ -37,6 +44,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     constructor(
         private readonly dataSource: DataSource,
         private readonly kafkaProducer: KafkaProducerService,
+        @Inject('SPARE_BILLING') private readonly spareBilling: ClientProxy,
     ) { }
 
     onModuleInit() {
@@ -58,6 +66,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         const rows: QueryDeepPartialEntity<OutboxEvent>[] = events.map((e) => ({
             id: randomUUID(),
             companyId: e.companyId,
+            transport: e.transport ?? 'KAFKA',
             topic: e.topic,
             eventType: e.eventType,
             key: e.key,
@@ -101,10 +110,19 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
         for (const row of rows) {
             let ok = false;
-            let errorMsg = 'emit devolvió false (ver logs de Kafka)';
+            let errorMsg = 'emit devolvió false o falló el envío (ver logs del broker)';
             try {
-                // emit no lanza: devuelve false si falla. El id del outbox viaja como eventId.
-                ok = await this.kafkaProducer.emit(row.topic, row.eventType, row.payload, row.key, row.id);
+                if (row.transport === 'RMQ') {
+                    // si Rabbit está caído, el timeout deja la fila para reintento
+                    await lastValueFrom(
+                        this.spareBilling.emit(row.eventType, row.payload).pipe(timeout(RMQ_EMIT_TIMEOUT_MS)),
+                        { defaultValue: undefined },
+                    );
+                    ok = true;
+                } else {
+                    // emit no lanza: devuelve false si falla. El id del outbox viaja como eventId.
+                    ok = await this.kafkaProducer.emit(row.topic, row.eventType, row.payload, row.key, row.id);
+                }
             } catch (error: any) {
                 errorMsg = error?.message ?? String(error);
             }
@@ -135,7 +153,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
                      ORDER BY e.seq ASC
                      LIMIT $1
                        FOR UPDATE SKIP LOCKED)
-          RETURNING o.id, o.seq, o.topic, o.event_type, o.key, o.payload, o.attempts`,
+          RETURNING o.id, o.seq, o.transport, o.topic, o.event_type, o.key, o.payload, o.attempts`,
             [limit, ids?.length ? ids : null, String(LEASE_SECONDS), OutboxStatus.PENDING],
         );
 
@@ -144,6 +162,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         return raw.map((r) => ({
             id: r.id,
             seq: String(r.seq),
+            transport: (r.transport as OutboxTransport) ?? 'KAFKA',
             topic: r.topic,
             eventType: r.event_type,
             key: r.key,
@@ -161,7 +180,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
     private async markRetry(row: ClaimedRow, error: string) {
         const delay = Math.min(BASE_BACKOFF_MS * 2 ** Math.min(row.attempts, 8), MAX_BACKOFF_MS);
-        console.warn(`⚠️ [Outbox] ${row.eventType} ${row.key} falló (intento ${row.attempts + 1}); reintento en ${Math.round(delay / 1000)}s`);
+        console.warn(`⚠️ [Outbox] ${row.transport} ${row.eventType} ${row.key} falló (intento ${row.attempts + 1}); reintento en ${Math.round(delay / 1000)}s`);
         await this.dataSource.query(
             `UPDATE outbox_events
                 SET attempts = attempts + 1,

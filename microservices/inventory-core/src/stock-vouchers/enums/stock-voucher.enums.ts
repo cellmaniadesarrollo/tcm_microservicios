@@ -23,6 +23,15 @@ export const ORDER_STATUS = {
 export const ORDER_STATUSES_BLOCK_ISSUE: number[] = [
     ORDER_STATUS.DELIVERED, ORDER_STATUS.TO_WAREHOUSE, ORDER_STATUS.IN_INVENTORY,
 ];
+export const POST_DELIVERY_TRANSFER_REASON = 'TRASPASO POST ENTREGA';
+
+export const isPostDeliveryTransfer = (reasonName?: string | null) =>
+    reasonName?.trim().toUpperCase() === POST_DELIVERY_TRANSFER_REASON;
+
+export const canIssueForOrder = (statusId: number, reasonName?: string | null) =>
+    isPostDeliveryTransfer(reasonName)
+        ? statusId === ORDER_STATUS.DELIVERED
+        : !ORDER_STATUSES_BLOCK_ISSUE.includes(statusId);
 
 /** No se pueden registrar retornos (la orden ya es inmutable). 9 y 10 SÍ: ahí se devuelve a bodega. */
 export const ORDER_STATUSES_BLOCK_RETURN: number[] = [ORDER_STATUS.DELIVERED];
